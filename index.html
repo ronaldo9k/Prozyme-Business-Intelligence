@@ -237,12 +237,13 @@ details.help div{margin-top:8px;line-height:1.7}
       <button class="nav-item" data-view="monthly"><span class="no">04</span>월별·계절별</button>
       <button class="nav-item" data-view="holiday"><span class="no">05</span>명절·특수시기</button>
       <button class="nav-item" data-view="compare"><span class="no">06</span>기간 비교</button>
+      <button class="nav-item" data-view="hbl"><span class="no">07</span>현대바이오랜드 입고 분석</button>
       <div class="nav-sec">DECISION</div>
-      <button class="nav-item" data-view="insight"><span class="no">07</span>경영 인사이트</button>
+      <button class="nav-item" data-view="insight"><span class="no">08</span>경영 인사이트</button>
       <div class="nav-sec">DATA</div>
-      <button class="nav-item" data-view="quality"><span class="no">08</span>데이터 품질</button>
+      <button class="nav-item" data-view="quality"><span class="no">09</span>데이터 품질</button>
       <div class="nav-sec">FORECAST</div>
-      <button class="nav-item" data-view="forecast"><span class="no">09</span>거래처별 주문일 예측</button>
+      <button class="nav-item" data-view="forecast"><span class="no">10</span>거래처별 주문일 예측</button>
     </nav>
     <div class="side-foot">
       <div class="row"><span>Notion 연결</span><span class="conn" id="connPill"><span class="dot"></span><span id="connTxt">대기</span></span></div>
@@ -262,6 +263,7 @@ details.help div{margin-top:8px;line-height:1.7}
           <div class="ctrl"><label>FROM</label><input type="date" id="dFrom"><label>TO</label><input type="date" id="dTo"></div>
           <button class="btn" id="btnRefresh" title="Notion에서 최신 데이터를 다시 수집합니다">↻ 새로고침</button>
           <button class="btn ghost" id="btnPrint" title="인쇄 / PDF 저장">⎙</button>
+          <button class="btn ghost" id="btnManual" title="사용자 매뉴얼 · DB 속성 매핑 가이드">📖 매뉴얼</button>
         </div>
       </div>
       <div class="presets" id="presets">
@@ -280,6 +282,15 @@ details.help div{margin-top:8px;line-height:1.7}
     </div>
   </main>
 </div>
+<div id="modal" style="display:none;position:fixed;inset:0;z-index:100;background:rgba(13,21,38,.55);backdrop-filter:blur(3px);align-items:flex-start;justify-content:center;padding:36px 14px;overflow-y:auto">
+  <div id="modalCard" style="background:#fff;border-radius:18px;max-width:980px;width:100%;box-shadow:0 24px 70px rgba(13,21,38,.35);overflow:hidden">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:15px 20px;border-bottom:1px solid #e3e8f0;background:#f8fafd">
+      <b id="modalTitle" style="font-size:15px"></b>
+      <button data-modal-close style="font-size:19px;line-height:1;color:#697488;padding:4px 8px;border-radius:8px" onmouseover="this.style.background='#eef1f7'" onmouseout="this.style.background='none'">✕</button>
+    </div>
+    <div id="modalBody" style="padding:18px 20px;max-height:76vh;overflow-y:auto;font-size:13px"></div>
+  </div>
+</div>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script>
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -288,7 +299,7 @@ details.help div{margin-top:8px;line-height:1.7}
    ═══════════════════════════════════════════════════════════════════════════ */
 
 /* ★★★ 여기에 새로 배포한 BI GAS 웹앱 URL 을 붙여넣으세요 ★★★ */
-var GAS_URL = 'https://script.google.com/macros/s/AKfycbwzuZnw5yPET15HCM1n3oT3os8XzvYtOGayZkZPt15zniL9_89_wWFd3iAgC2KgrqcqQA/exec';
+var GAS_URL = 'https://script.google.com/macros/s/AKfycbx3hQYN5-f9HmBmFFJmcJNVjdEMukQb_b4guPCGnrhAGrs8LMDUz-MioCu-2CNmGqidhw/exec';
 
 var CFG = {
   palette: ['#2457d6','#0f7a4b','#b7791f','#6b46c1','#d13b3b','#0d9488','#98a6c0','#c2255c','#3b82f6','#65a30d'],
@@ -323,8 +334,12 @@ var SORT = { clients:{ key:'sales', dir:-1 }, products:{ key:'out', dir:-1 } };
 var SELCLIENT = '';
 var HOLI = { type:'설날' };
 var CMP = { a:{from:'',to:''}, b:{from:'',to:''} };
-var DTSEL = { ready:false, values:[] };   // 02 납품형태 다중선택 상태 (기본: 택배 관련 형태)
-var FC = { filter:'all' };                // 09 주문일 예측 필터 상태
+var DTSEL = { ready:false, values:[] };   // 납품형태 다중선택 상태 (기본: 택배 관련 형태)
+var FC = { filter:'all' };                // 주문일 예측 필터 상태
+var FCF = { q:'', month:'', week:'' };    // 예측 검색 상태 (거래처명 / 월 / 주차)
+var PRSPEC = '';                          // 규격별 거래처 TOP 선택 규격
+var FCDAY = {};                           // 캘린더 일자별 예상 거래처 맵
+var HOCACHE = null;                       // 명절 최근 구간 캐시 (카드 클릭 리스트용)
 
 /* ── 숫자/문자 유틸 ────────────────────────────────────────────────────── */
 function n(v){ return (typeof v === 'number' && isFinite(v)) ? v : 0; }
@@ -561,6 +576,7 @@ var TITLES = {
   monthly: ['월별 · 계절별 분석','월별 · 연도별 · 계절별 비교'],
   holiday: ['명절 · 특수시기 분석','설/추석 D-30 ~ D+30 정렬 비교'],
   compare: ['기간별 비교 분석','두 기간의 실적을 같은 기준으로 비교'],
+  hbl:     ['현대바이오랜드 입고 분석','월별 입고 · 납품 주기 · 전년/분기/반기 비교'],
   insight: ['경영 인사이트','데이터로 확인된 사실과 관리 제안'],
   quality: ['데이터 품질','수집 현황 · 기준일 · 예외 점검'],
   forecast:['거래처별 주문일 예측','납품 주기 분석 기반 다음 주문일 예상']
@@ -580,11 +596,12 @@ function render(){
   killCharts();
   var el = document.getElementById('view');
   var fn = ({ dash:viewDash, clients:viewClients, products:viewProducts, monthly:viewMonthly,
-              holiday:viewHoliday, compare:viewCompare, insight:viewInsight, quality:viewQuality,
+              holiday:viewHoliday, compare:viewCompare, hbl:viewHbl, insight:viewInsight, quality:viewQuality,
               forecast:viewForecast })[VIEW];
   el.innerHTML = fn();
   var after = ({ dash:afterDash, clients:afterClients, products:afterProducts, monthly:afterMonthly,
-                 holiday:afterHoliday, compare:afterCompare, insight:null, quality:null, forecast:afterForecast })[VIEW];
+                 holiday:afterHoliday, compare:afterCompare, hbl:afterHbl, insight:null, quality:afterQuality,
+                 forecast:afterForecast })[VIEW];
   if (after) { try { after(); } catch(e){ console.error(e); } }
 }
 
@@ -674,10 +691,10 @@ function viewDash(){
   return h;
 }
 
-function kpi(label, val, d, meta, cls){
+function kpi(label, val, d, meta, cls, attr){
   var dh = '';
   if (d && d.txt && d.txt !== '-') dh = '<span class="delta ' + d.cls + '">' + d.txt + '</span>';
-  return '<div class="kpi ' + (cls||'') + '"><div class="lbl">' + label + '</div><div class="val">' + val +
+  return '<div class="kpi ' + (cls||'') + '"' + (attr ? ' data-kpi="' + attr + '" style="cursor:pointer" title="눌러서 목록 보기"' : '') + '><div class="lbl">' + label + '</div><div class="val">' + val +
          '</div><div class="meta">' + dh + '<span>' + meta + '</span></div></div>';
 }
 
@@ -762,11 +779,17 @@ function viewClients(){
 
   var h = '';
   h += '<div class="grid g4 mob2">' +
-       kpi('활성 거래처', cur.clients + '<small>곳</small>', null, '선택 기간 출고 발생', 'k-green') +
-       kpi('성장 거래처', grow.length + '<small>곳</small>', null, '최근 90일 vs 직전 90일', 'k-green') +
-       kpi('거래 감소', down.length + '<small>곳</small>', null, '관리 필요 신호', 'k-red') +
-       kpi('휴면 위험', sleep.length + '<small>곳</small>', null, '마지막 납품 180일 초과', 'k-violet') +
+       kpi('활성 거래처', cur.clients + '<small>곳</small>', null, '선택 기간 출고 발생 · 눌러서 목록 보기', 'k-green', 'active') +
+       kpi('성장 거래처', grow.length + '<small>곳</small>', null, '최근 90일 vs 직전 90일 · 눌러서 목록 보기', 'k-green', 'grow') +
+       kpi('거래 감소', down.length + '<small>곳</small>', null, '관리 필요 신호 · 눌러서 목록 보기', 'k-red', 'down') +
+       kpi('휴면 위험', sleep.length + '<small>곳</small>', null, '마지막 납품 180일 초과 · 눌러서 목록 보기', 'k-violet', 'sleep') +
        '</div>';
+
+  h += '<div class="sec-head"><h3><span class="bar"></span>거래처 상세 검색</h3><span class="hint">거래처명 입력 → 납품 내역 + 분석 데이터 상세 확인</span></div>';
+  h += '<div class="card"><div style="display:flex;gap:8px;flex-wrap:wrap">' +
+       '<input id="cliSearchQ" placeholder="거래처명 입력 (예: OO마트)" style="flex:1;min-width:220px;border:1px solid #d0d5dd;border-radius:9px;padding:10px 12px;font-size:13px">' +
+       '<button class="btn" id="cliSearchGo" style="background:var(--blue);color:#fff;padding:10px 18px;border-radius:9px;font-weight:700">🔍 검색</button></div>' +
+       '<div class="tiny" style="margin-top:8px;color:#697488">· 이름 일부만 입력해도 일치하는 거래처를 찾습니다 · 상세 분석은 모달로 열립니다</div></div>';
 
   h += '<div class="sec-head"><h3><span class="bar"></span>거래처별 실적 · 성장 · 이탈 신호</h3>' +
        '<span class="hint">헤더 클릭 = 정렬 · 최근 90일 / 직전 90일 출고량 비교</span></div>';
@@ -937,10 +960,11 @@ function viewProducts(){
   h += '<div class="chart-card"><div class="ch-top"><b>규격별 판매금 · Profit</b><span>선택 기간</span></div><div class="chart-box h300"><canvas id="cPrMoney"></canvas></div></div>';
   h += '</div>';
 
-  h += '<div class="sec-head"><h3><span class="bar"></span>거래처별 규격 선호</h3><span class="hint">상위 12개 거래처 × 규격 출고량</span></div>';
-  h += '<div class="card pad0"><div class="tbl-wrap"><table id="tblMix"><thead><tr><th class="l">거래처</th><th>총 출고</th>';
-  pr.forEach(function(p){ h += '<th>' + esc(p.name.replace(/푸로찜\s*/,'')) + '</th>'; });
-  h += '<th class="l">주력 규격</th></tr></thead><tbody id="mixBody"></tbody></table></div></div>';
+  h += '<div class="sec-head"><h3><span class="bar"></span>규격별 거래처 TOP 12</h3><span class="hint">품목 선택 → 해당 규격 상위 거래처 · 복수 규격 사용 거래처는 함께 표기</span></div>';
+  h += '<div class="card"><div style="display:flex;gap:6px;flex-wrap:wrap" id="specChips"></div></div>';
+  h += '<div class="card pad0" style="margin-top:12px"><div class="tbl-wrap"><table><thead><tr>' +
+       '<th class="l">거래처</th><th>총 출고</th><th>판매금</th><th>Profit</th><th>이익률</th><th>건수</th><th class="l">사용 규격</th><th class="l">주력 규격</th></tr></thead>' +
+       '<tbody id="specPrefBody"></tbody></table></div></div>';
 
   h += '<div class="sec-head"><h3><span class="bar"></span>제품 · 재고 현황</h3><span class="hint">제품 DB 롤업 · 실제재고 기준</span></div>';
   h += '<div class="card pad0"><div class="tbl-wrap"><table><thead><tr>' +
@@ -990,24 +1014,7 @@ function afterProducts(){
       scales:{ x:axisX({}), y:axisY() } }
   });
 
-  /* 거래처 × 규격 매트릭스 */
-  var cl = byClient(ROWS).sort(function(a,b){ return b.out - a.out; }).slice(0,12);
-  var html = '';
-  cl.forEach(function(c){
-    var cells = pr.map(function(p){
-      var v = ROWS.filter(function(r){ return r.k !== 'in' && (r.c === c.id) && (r.p === p.id || (r.pn === p.name && !r.p)); })
-                   .reduce(function(a,r){ return a + n(r.oq); }, 0);
-      return '<td>' + (v ? qty(v) : '<span class="tiny">-</span>') + '</td>';
-    }).join('');
-    var best = pr.map(function(p){
-      return { name:p.name, v: ROWS.filter(function(r){ return r.k !== 'in' && (r.c === c.id) && (r.p === p.id || (r.pn === p.name && !r.p)); })
-                                        .reduce(function(a,r){ return a + n(r.oq); }, 0) };
-    }).sort(function(a,b){ return b.v - a.v; })[0];
-    html += '<tr><td class="l"><span class="name-cell">' + esc(c.name) + '</span></td><td>' + qty(c.out) + '</td>' + cells +
-            '<td class="l tiny">' + (best && best.v ? esc(best.name) : '-') + '</td></tr>';
-  });
-  var mb = document.getElementById('mixBody');
-  if (mb) mb.innerHTML = html || '<tr><td colspan="99" class="empty">데이터 없음</td></tr>';
+  renderSpecPref();
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -1185,14 +1192,16 @@ function viewHoliday(){
 
   h += '<div class="sec-head"><h3><span class="bar"></span>' + latest.date + ' ' + HOLI.type + ' 구간별 출고</h3>' +
        '<span class="hint">기준 구간 = 명절 60~31일 전(평시 30일)</span></div>';
+  HOCACHE = { date: latest.date, type: latest.type, pre30:latest.pre30, d30:latest.d30, d14:latest.d14, d7:latest.d7, period:latest.period, post7:latest.post7, post30:latest.post30 };
   h += '<div class="hol-head">' +
-       holCard('평시 30일', latest.pre30, 'D-60~D-31') +
-       holCard('사전 30일', latest.d30, 'D-30~D-1') +
-       holCard('직전 14일', latest.d14, 'D-14~D-1') +
-       holCard('직전 7일', latest.d7, 'D-7~D-1') +
-       holCard('명절 직후', latest.period, 'D~D+3') +
-       holCard('회복 7일', latest.post7, 'D+1~D+7') +
-       holCard('정상화 30일', latest.post30, 'D+1~D+30') + '</div>';
+       holCard('평시 30일', latest.pre30, 'D-60~D-31', 'pre30') +
+       holCard('사전 30일', latest.d30, 'D-30~D-1', 'd30') +
+       holCard('직전 14일', latest.d14, 'D-14~D-1', 'd14') +
+       holCard('직전 7일', latest.d7, 'D-7~D-1', 'd7') +
+       holCard('명절 직후', latest.period, 'D~D+3', 'period') +
+       holCard('회복 7일', latest.post7, 'D+1~D+7', 'post7') +
+       holCard('정상화 30일', latest.post30, 'D+1~D+30', 'post30') + '</div>';
+  h += '<div class="tiny" style="margin-top:8px;color:#697488">· 구간 카드를 누르면 해당 구간에 납품된 거래처별 상세 리스트가 열립니다</div>';
 
   h += '<div class="sec-head"><h3><span class="bar"></span>D-30 ~ D+30 오프셋 곡선</h3><span class="hint">연도별 출고량 비교</span></div>';
   h += '<div class="chart-card"><div class="chart-box h340"><canvas id="cHolCurve"></canvas></div></div>';
@@ -1226,8 +1235,8 @@ function viewHoliday(){
   return h;
 }
 
-function holCard(label, w, range){
-  return '<div class="hol-card"><b>' + label + '</b><div class="d">' + range + '</div>' +
+function holCard(label, w, range, key){
+  return '<div class="hol-card" data-holwin="' + key + '" style="cursor:pointer" title="눌러서 해당 구간 거래처 목록 보기"><b>' + label + '</b><div class="d">' + range + '</div>' +
     '<div class="v">' + qty(w.out) + '<span style="font-size:11px;font-weight:700;color:#697488"> 개</span></div>' +
     '<div class="s">판매금 ' + wonShort(w.sales) + '원 · ' + w.cnt + '건</div></div>';
 }
@@ -1500,6 +1509,23 @@ function viewQuality(){
     kpi('엔진 응답', (m.elapsedMs / 1000).toFixed(1) + '<small>초</small>', null, '수집 + 정규화 시간', 'k-amber') +
     '</div>';
 
+  /* 규격 누락 · 주소 3종 누락 요약 */
+  var noSpec = DB.rows.filter(function(r){ return !r.sn && !r.pn; });
+  var totalProd = DB.products.length || 1;
+  var noRoad = DB.products.filter(function(p){ return !p.road; });
+  var noJibun = DB.products.filter(function(p){ return !p.jibun; });
+  var noHt = DB.products.filter(function(p){ return !p.hometax; });
+  var noAll3 = DB.products.filter(function(p){ return !p.road && !p.jibun && !p.hometax; });
+  h += '<div class="sec-head"><h3><span class="bar"></span>규격 · 주소 누락 요약</h3><span class="hint">노션 속성값이 비어 있는 항목 점검</span></div>';
+  h += '<div class="grid g4 mob2">' +
+    kpi('규격 누락 기록', noSpec.length + '<small>건</small>', null, '구분(규격)·제품명 모두 없는 입출고 행', noSpec.length ? 'k-red' : 'k-green') +
+    kpi('도로명주소 누락', noRoad.length + '<small>/' + totalProd + '</small>', null, '제품 DB 기준', noRoad.length ? 'k-amber' : 'k-green') +
+    kpi('지번주소 누락', noJibun.length + '<small>/' + totalProd + '</small>', null, '제품 DB 기준', noJibun.length ? 'k-amber' : 'k-green') +
+    kpi('홈택스주소 누락', noHt.length + '<small>/' + totalProd + '</small>', null, '3종 모두 누락 ' + noAll3.length + '개', noHt.length ? 'k-amber' : 'k-green') +
+    '</div>';
+  h += '<div class="chart-card" style="margin-top:12px"><div class="ch-top"><b>제품별 주소 3종 충족 현황</b><span>채워진 주소 개수 (최대 3)</span></div>' +
+       '<div class="chart-box h260"><canvas id="cQAddr"></canvas></div></div>';
+
   h += '<div class="sec-head"><h3><span class="bar"></span>분석 기준</h3></div>';
   h += '<div class="card"><table style="font-size:12.5px"><tbody>' +
     qrow('날짜 기준', m.dateBasisNote) +
@@ -1511,11 +1537,12 @@ function viewQuality(){
 
   h += '<div class="sec-head"><h3><span class="bar"></span>점검 항목</h3><span class="hint">0건이면 정상</span></div>';
   h += '<div class="card pad0"><div class="tbl-wrap"><table><thead><tr><th class="l">항목</th><th>건수</th><th class="l">영향</th></tr></thead><tbody>';
-  h += qrow2('납품일자 없음', noDate.length, '기간 분석에서 제외 (리스트 기능에는 영향 없음)');
-  h += qrow2('출고/입고 판정 불가', noKind.length, '제목에 입고·출고가 모두 없거나 금액이 비어 있음');
-  h += qrow2('거래처 관계형 없음', noClient.length, '거래처별 분석에서 "(거래처 미지정)"으로 묶임');
-  h += qrow2('제품 관계형 없음', noProduct.length, '제품별 분석에서 "(제품 미지정)"으로 묶임');
-  h += qrow2('판매금 있는데 Profit 음수', negProfit.length, '단가·택배비 계산 확인 권장 (정상일 수 있음)');
+  h += qrow2('납품일자 없음', noDate.length, '기간 분석에서 제외 · 눌러서 목록 보기', 'noDate');
+  h += qrow2('출고/입고 판정 불가', noKind.length, '제목에 입고·출고가 모두 없거나 금액이 비어 있음 · 눌러서 목록 보기', 'noKind');
+  h += qrow2('거래처 관계형 없음', noClient.length, '거래처별 분석에서 "(거래처 미지정)"으로 묶임 · 눌러서 목록 보기', 'noClient');
+  h += qrow2('제품 관계형 없음', noProduct.length, '제품별 분석에서 "(제품 미지정)"으로 묶임 · 눌러서 목록 보기', 'noProduct');
+  h += qrow2('판매금 있는데 Profit 음수', negProfit.length, '단가·택배비 계산 확인 권장 · 눌러서 목록 보기', 'negProfit');
+  h += qrow2('규격(구분) 누락', noSpec.length, '규격별 분석에서 빠짐 · 노션 "구분(규격)" 속성 확인 · 눌러서 목록 보기', 'noSpec');
   h += '</tbody></table></div></div>';
 
   if (noDate.length) {
@@ -1539,9 +1566,10 @@ function qrow(k, v){
   return '<tr><td class="l" style="font-weight:700;white-space:nowrap;width:180px;border-bottom:1px solid #f2f5fa;padding:9px 10px">' + k +
     '</td><td class="l" style="border-bottom:1px solid #f2f5fa;padding:9px 10px;color:#3f4c63">' + esc(v) + '</td></tr>';
 }
-function qrow2(k, cnt, effect){
+function qrow2(k, cnt, effect, listFn){
   var cls = cnt ? 'p-risk' : 'p-in';
-  return '<tr><td class="l"><span class="name-cell">' + k + '</span></td><td><span class="pill ' + cls + '">' + cnt + '건</span></td>' +
+  var clickable = listFn ? ' data-qlist="' + listFn + '" style="cursor:pointer" title="눌러서 대상 목록 보기"' : '';
+  return '<tr' + clickable + '><td class="l"><span class="name-cell">' + k + '</span></td><td><span class="pill ' + cls + '">' + cnt + '건</span></td>' +
     '<td class="l tiny">' + effect + '</td></tr>';
 }
 
@@ -1670,15 +1698,15 @@ function fcStatus(f){
   return ['D-' + f.dday, 'p-hold'];
 }
 function fcChipHTML(){
-  var defs = [['all','전체'],['d7','7일 내'],['d30','30일 내'],['over','예상일 경과']];
+  var defs = [['all','전체(판매금순)'],['d7','7일 내'],['d30','30일 내'],['over','예상일 경과']];
   return defs.map(function(d){
     return '<button class="preset' + (FC.filter === d[0] ? ' active' : '') + '" data-fc="' + d[0] + '">' + d[1] + '</button>';
   }).join('');
 }
 function fcFiltered(list){
-  if (FC.filter === 'd7') return list.filter(function(f){ return f.dday >= 0 && f.dday <= 7; });
-  if (FC.filter === 'd30') return list.filter(function(f){ return f.dday >= 0 && f.dday <= 30; });
-  if (FC.filter === 'over') return list.filter(function(f){ return f.dday < 0; });
+  if (FC.filter === 'd7') list = list.filter(function(f){ return f.dday >= 0 && f.dday <= 7; });
+  else if (FC.filter === 'd30') list = list.filter(function(f){ return f.dday >= 0 && f.dday <= 30; });
+  else if (FC.filter === 'over') list = list.filter(function(f){ return f.dday < 0; });
   return list;
 }
 function viewForecast(){
@@ -1694,17 +1722,25 @@ function viewForecast(){
        '조회 시마다 노션 전체 이력을 다시 계산하므로 <b>납품 기록이 쌓일수록 예측이 정교해집니다</b>.</div>';
 
   h += '<div class="grid g4 mob2" style="margin-top:12px">' +
-       kpi('예측 대상 거래처', list.length + '<small>곳</small>', null, '2회 이상 납품 이력', 'k-violet') +
-       kpi('7일 내 예상 주문', w7 + '<small>곳</small>', null, '발주·재고 준비 필요', 'k-red') +
-       kpi('30일 내 예상 주문', w30 + '<small>곳</small>', null, '중기 판매 계획 수립용', 'k-green') +
-       kpi('예상일 경과', od + '<small>곳</small>', null, '주기보다 오래된 미주문 거래처', 'k-amber') +
+       kpi('예측 대상 거래처', list.length + '<small>곳</small>', null, '2회 이상 납품 이력 · 눌러서 목록 보기', 'k-violet', 'fcAll') +
+       kpi('7일 내 예상 주문', w7 + '<small>곳</small>', null, '발주·재고 준비 필요 · 눌러서 목록 보기', 'k-red', 'fc7') +
+       kpi('30일 내 예상 주문', w30 + '<small>곳</small>', null, '중기 계획용 · 눌러서 목록 보기', 'k-green', 'fc30') +
+       kpi('예상일 경과', od + '<small>곳</small>', null, '재접촉 대상 · 눌러서 목록 보기', 'k-amber', 'fcOver') +
        '</div>';
 
   h += '<div class="sec-head"><h3><span class="bar"></span>예상 주문 캘린더</h3><span class="hint">향후 45일 · 일자별 예상 주문 거래처 수 (기준일 ' + today + ')</span></div>';
   h += '<div class="chart-card"><div class="chart-box h300"><canvas id="cFcDays"></canvas></div></div>';
 
-  h += '<div class="sec-head"><h3><span class="bar"></span>거래처별 예측 상세</h3><span class="hint">예상 주문일 빠른 순 · 칩으로 범위 필터</span></div>';
-  h += '<div class="card"><div style="display:flex;gap:6px;flex-wrap:wrap" id="fcChips">' + fcChipHTML() + '</div></div>';
+  h += '<div class="sec-head"><h3><span class="bar"></span>거래처별 예측 상세</h3><span class="hint">전체 = 판매금 높은 순 · 범위 칩 + 거래처명/월/주차 검색</span></div>';
+  h += '<div class="card"><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
+       '<div style="display:flex;gap:6px;flex-wrap:wrap" id="fcChips">' + fcChipHTML() + '</div></div>' +
+       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' +
+       '<input id="fcSearchQ" placeholder="거래처명 검색" style="flex:1;min-width:180px;border:1px solid #d0d5dd;border-radius:9px;padding:9px 12px;font-size:12.5px">' +
+       '<input type="month" id="fcSearchMonth" style="border:1px solid #d0d5dd;border-radius:9px;padding:8px 10px;font-size:12.5px">' +
+       '<select id="fcSearchWeek" style="border:1px solid #d0d5dd;border-radius:9px;padding:9px 10px;font-size:12.5px">' +
+       '<option value="">주차 전체</option><option value="1">1주차 (1~7일)</option><option value="2">2주차 (8~14일)</option>' +
+       '<option value="3">3주차 (15~21일)</option><option value="4">4주차 (22~말일)</option></select>' +
+       '</div><div class="tiny" style="margin-top:7px;color:#697488">· 거래처명 입력 시 즉시 필터 · 월/주차 선택 시 해당 시기에 주문이 몰리던 거래처를 찾아줍니다</div></div>';
   h += '<div class="card pad0" style="margin-top:12px"><div class="tbl-wrap"><table><thead><tr>' +
        '<th class="l">거래처</th><th>납품 횟수</th><th class="l">관찰 기간</th><th>평균 주기</th><th>중위 주기</th><th>최근 주기</th>' +
        '<th>예상 주문일</th><th class="c">상태</th><th>경과일</th><th>신뢰도</th><th class="l">마지막 납품</th></tr></thead>' +
@@ -1722,10 +1758,15 @@ function renderFcTable(){
   var body = document.getElementById('fcBody');
   if (!body) return;
   var list = fcFiltered(forecastModels());
+  var q = (FCF.q || '').trim();
+  if (q) list = list.filter(function(f){ return f.name.indexOf(q) >= 0; });
+  if (FCF.month) list = list.filter(function(f){ return fcMonthAffinity(f, FCF.month) > 0; });
+  if (FCF.week) list = list.filter(function(f){ return fcWeekAffinity(f, Number(FCF.week)) > 0; });
+  if (FC.filter === 'all') list = list.slice().sort(function(a,b){ return b.sales - a.sales; });
   body.innerHTML = list.length ? list.map(function(f){
     var st = fcStatus(f);
     var confCls = f.conf >= 70 ? 'pos' : (f.conf >= 50 ? '' : 'neg');
-    return '<tr><td class="l"><span class="name-cell">' + esc(f.name) + '</span></td>' +
+    return '<tr><td class="l"><span class="name-cell" style="cursor:pointer;text-decoration:underline dotted" data-fcopen="' + esc(f.key) + '" title="눌러서 상세 예측 리포트 열기">' + esc(f.name) + '</span></td>' +
       '<td>' + f.cnt + '회</td><td class="l tiny">' + f.span + '</td>' +
       '<td>' + f.mean + '일</td><td>' + f.median + '일</td><td>' + f.rec + '일</td>' +
       '<td class="l" style="font-weight:800">' + f.next + '</td>' +
@@ -1733,7 +1774,27 @@ function renderFcTable(){
       '<td>' + f.elapsed + '일</td>' +
       '<td class="' + confCls + '" style="font-weight:800">' + f.conf + '%</td>' +
       '<td class="l tiny">' + f.lastD + '</td></tr>';
-  }).join('') : '<tr><td colspan="11" class="empty">해당 조건의 거래처가 없습니다.</td></tr>';
+  }).join('') : '<tr><td colspan="11" class="empty">검색 조건에 맞는 거래처가 없습니다.</td></tr>';
+}
+function fcMonthAffinity(f, month){
+  var mm = String(month).slice(5,7), c = 0;
+  DB.rows.forEach(function(r){
+    if (r.k !== 'out' || !r.d) return;
+    if ((r.c || ('N:' + r.cn)) !== f.key) return;
+    if (String(r.d).slice(5,7) === mm) c++;
+  });
+  return c;
+}
+function fcWeekAffinity(f, week){
+  var c = 0;
+  DB.rows.forEach(function(r){
+    if (r.k !== 'out' || !r.d) return;
+    if ((r.c || ('N:' + r.cn)) !== f.key) return;
+    var d = Number(String(r.d).slice(8,10));
+    var w = d <= 7 ? 1 : (d <= 14 ? 2 : (d <= 21 ? 3 : 4));
+    if (w === week) c++;
+  });
+  return c;
 }
 function renderFcChips(){
   var el = document.getElementById('fcChips');
@@ -1742,21 +1803,461 @@ function renderFcChips(){
 function afterForecast(){
   renderFcChips();
   renderFcTable();
+  var sq = document.getElementById('fcSearchQ');
+  if (sq) {
+    var h2 = function(){ FCF.q = sq.value; renderFcTable(); };
+    sq.addEventListener('input', h2);
+    sq.addEventListener('keydown', function(ev){ if (ev.key === 'Enter') h2(); });
+  }
+  var sm = document.getElementById('fcSearchMonth');
+  if (sm) sm.addEventListener('change', function(){ FCF.month = sm.value; renderFcTable(); });
+  var sw = document.getElementById('fcSearchWeek');
+  if (sw) sw.addEventListener('change', function(){ FCF.week = sw.value; renderFcTable(); });
   var list = forecastModels();
   var today = DB.meta.today || DB.meta.range.max;
   var days = [], i;
   for (i=0;i<45;i++) days.push(addDays(today, i));
-  var cnts = days.map(function(d){
-    return list.filter(function(f){ return f.next === d; }).length;
-  });
+  FCDAY = {};
+  days.forEach(function(d){ FCDAY[d] = list.filter(function(f){ return f.next === d; }); });
+  var cnts = days.map(function(d){ return FCDAY[d].length; });
   mk('cFcDays', {
     type:'bar',
     data:{ labels:days.map(function(d){ return d.slice(5); }),
       datasets:[{ label:'예상 주문 거래처', data:cnts, backgroundColor:'rgba(107,70,193,.72)', borderRadius:4 }] },
     options:{ responsive:true, maintainAspectRatio:false,
-      plugins:{ legend:{ display:false }, tooltip:{ callbacks:{ label:function(c){ return c.parsed.y + '곳 예상'; } } } },
-      scales:{ x:axisX({max:22}), y:axisY({compact:false}) } }
+      plugins:{ legend:{ display:false }, tooltip:{ callbacks:{
+        label:function(c){ return c.parsed.y + '곳 예상 · 클릭하면 목록이 열립니다'; } } } },
+      scales:{ x:axisX({max:22}), y:axisY({compact:false}) } },
+    onClick:function(ev, els){
+      if (!els || !els.length) return;
+      openFcDayModal(days[els[0].index]);
+    }
   });
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   공용 모달 · 클릭 리스트 시스템
+   ═══════════════════════════════════════════════════════════════════════════ */
+function openModal(title, html){
+  document.getElementById('modalTitle').textContent = title;
+  document.getElementById('modalBody').innerHTML = html;
+  document.getElementById('modal').style.display = 'flex';
+}
+function closeModal(){ document.getElementById('modal').style.display = 'none'; }
+
+function clientListHTML(list, cols){
+  if (!list.length) return '<div class="empty" style="padding:26px;text-align:center;color:#697488">해당 대상이 없습니다.</div>';
+  var h = '<div class="tbl-wrap"><table><thead><tr><th class="l">거래처</th>' +
+    '<th>출고량</th><th>판매금</th><th>Profit</th><th>이익률</th><th>건수</th><th class="l">마지막 납품</th></tr></thead><tbody>';
+  list.forEach(function(c, i){
+    h += '<tr><td class="l"><span class="rank' + (i<3?' top':'') + '">' + (i+1) + '</span><span class="name-cell">' + esc(c.name) + '</span></td>' +
+      '<td>' + qty(c.out) + '</td><td>' + won(c.sales) + '</td>' +
+      '<td class="' + (c.profit>=0?'pos':'neg') + '">' + won(c.profit) + '</td>' +
+      '<td>' + (c.margin != null ? c.margin.toFixed(1) : '0.0') + '%</td><td>' + c.cnt + '</td>' +
+      '<td class="l tiny">' + (c.lastD || '-') + '</td></tr>';
+  });
+  return h + '</tbody></table></div>';
+}
+function openKpiList(kind){
+  var list = clientMetrics();
+  var title = '', sub = '', data = [];
+  if (kind === 'active') {
+    title = '활성 거래처 목록';
+    data = list.filter(function(c){ return c.out > 0; }).sort(function(a,b){ return b.sales - a.sales; });
+    sub = '선택 기간(' + RANGE.from + ' ~ ' + RANGE.to + ')에 출고가 발생한 거래처 · 판매금순';
+  } else if (kind === 'grow') {
+    title = '성장 거래처 목록';
+    data = list.filter(function(c){ return c.state[0]==='성장'; }).sort(function(a,b){ return b.d3 - a.d3; });
+    sub = '최근 90일 출고량이 직전 90일 대비 +25% 이상 증가';
+  } else if (kind === 'down') {
+    title = '거래 감소 거래처 목록';
+    data = list.filter(function(c){ return c.state[0]==='거래감소'; }).sort(function(a,b){ return a.d3 - b.d3; });
+    sub = '직전 90일 대비 -40% 이상 감소 · 관리 필요 신호';
+  } else if (kind === 'sleep') {
+    title = '휴면 위험 거래처 목록';
+    data = list.filter(function(c){ return c.state[0]==='휴면위험'; }).sort(function(a,b){ return b.gap - a.gap; });
+    sub = '마지막 납품 후 180일 초과 · 재접촉 우선순위 참고';
+  } else if (kind === 'fcAll') {
+    title = '예측 대상 거래처 목록';
+    data = forecastModels().map(function(f){ return { name:f.name, out:null, sales:f.sales||0, profit:null, margin:null, cnt:f.cnt, lastD:f.lastD }; });
+    sub = '2회 이상 납품 이력이 있는 거래처 · 납품 횟수순';
+  } else if (kind === 'fc7') {
+    title = '7일 내 예상 주문 거래처';
+    data = forecastModels().filter(function(f){ return f.dday >= 0 && f.dday <= 7; });
+    return openFcModal(title, sub, data);
+  } else if (kind === 'fc30') {
+    title = '30일 내 예상 주문 거래처';
+    data = forecastModels().filter(function(f){ return f.dday >= 0 && f.dday <= 30; });
+    return openFcModal(title, sub, data);
+  } else if (kind === 'fcOver') {
+    title = '예상일 경과 거래처';
+    data = forecastModels().filter(function(f){ return f.dday < 0; });
+    return openFcModal(title, sub, data);
+  }
+  openModal(title, '<div class="tiny" style="color:#697488;margin-bottom:10px">' + sub + '</div>' + clientListHTML(data));
+}
+function openFcModal(title, sub, list){
+  var h = '<div class="tiny" style="color:#697488;margin-bottom:10px">' + sub + '</div>';
+  if (!list.length) { h += '<div class="empty" style="padding:26px;text-align:center;color:#697488">해당 대상이 없습니다.</div>'; return openModal(title, h); }
+  h += '<div class="tbl-wrap"><table><thead><tr><th class="l">거래처</th><th>예상 주문일</th><th>상태</th><th>납품 횟수</th><th>평균 주기</th><th>신뢰도</th><th class="l">마지막 납품</th></tr></thead><tbody>';
+  list.forEach(function(f, i){
+    var st = fcStatus(f);
+    h += '<tr><td class="l"><span class="rank' + (i<3?' top':'') + '">' + (i+1) + '</span><span class="name-cell" style="cursor:pointer;text-decoration:underline dotted" data-fcopen="' + esc(f.key) + '">' + esc(f.name) + '</span></td>' +
+      '<td style="font-weight:800">' + f.next + '</td><td class="c"><span class="pill ' + st[1] + '">' + st[0] + '</span></td>' +
+      '<td>' + f.cnt + '회</td><td>' + f.mean + '일</td><td>' + f.conf + '%</td><td class="l tiny">' + f.lastD + '</td></tr>';
+  });
+  openModal(title, h + '</tbody></table></div>');
+}
+function openFcDayModal(day){
+  var list = FCDAY[day] || [];
+  if (!list.length) return;
+  openFcModal(day + ' 예상 주문 거래처', '이 날짜에 다음 주문이 도래하는 것으로 예상되는 거래처 · 이름을 누르면 상세 예측 리포트가 열립니다', list);
+}
+
+/* 거래처 상세 리포트 (예측 탭) */
+function openFcClientReport(key){
+  var f = forecastModels().filter(function(x){ return x.key === key; })[0];
+  if (!f) return;
+  var rows = DB.rows.filter(function(r){ return r.k !== 'in' && r.d && (r.c || ('N:' + r.cn)) === key; });
+  var a = { out:0, sales:0, profit:0, courier:0, cnt:0 };
+  var specs = {}, months = {}, mn = '';
+  rows.forEach(function(r){
+    a.out += n(r.oq); a.sales += n(r.sl); a.profit += n(r.pf); a.courier += n(r.cb); a.cnt++;
+    if (r.pn) specs[r.pn.replace(/푸로찜\s*/,'')] = (specs[r.pn.replace(/푸로찜\s*/,'')] || 0) + n(r.oq);
+    months[r.d.slice(0,7)] = (months[r.d.slice(0,7)] || 0) + n(r.oq);
+    if (r.dt) mn = r.dt;
+  });
+  var margin = a.sales ? (a.profit / a.sales) * 100 : 0;
+  var mkeys = Object.keys(months).sort();
+  var recent = mkeys.slice(-6);
+  var st = fcStatus(f);
+
+  /* 인사이트 문장 */
+  var ops = [];
+  ops.push(f.conf >= 70 ? '주기가 규칙적이고 이력이 충분해 예측 신뢰도가 높습니다. 발주 계획에 바로 반영할 수 있습니다.'
+                        : '주기 변동이 커서(또는 이력이 짧아) 예측 신뢰도가 ' + f.conf + '%입니다. 예상일 전후 ±1주 여유를 두고 준비하세요.');
+  if (f.dday < 0) ops.push('예상 주문일이 ' + (-f.dday) + '일 지났습니다. 주기가 바뀌었을 가능성이 있으니 재접촉(리마인드)을 권장합니다.');
+  else if (f.dday <= 7) ops.push('주문 임박 구간입니다. 주력 규격 재고와 배송 준비를 먼저 확인하세요.');
+  if (margin < 10 && a.sales > 0) ops.push('이익률이 ' + margin.toFixed(1) + '%로 낮습니다. 단가·택배비 조건 점검이 필요합니다.');
+  if (f.mean && Math.abs(f.rec - f.mean) > f.mean * 0.5) ops.push('최근 주기(' + f.rec + '일)가 평균(' + f.mean + '일)과 크게 다릅니다. 주문 패턴이 바뀌고 있는 신호입니다.');
+
+  var h = '';
+  h += '<div class="grid g4 mob2" style="margin-bottom:14px">' +
+    '<div class="kpi k-blue"><div class="lbl">예상 주문일</div><div class="val">' + f.next + '</div><div class="meta"><span class="pill ' + st[1] + '">' + st[0] + '</span></div></div>' +
+    '<div class="kpi k-violet"><div class="lbl">주기 (평균/중위/최근)</div><div class="val" style="font-size:16px">' + f.mean + ' / ' + f.median + ' / ' + f.rec + '일</div><div class="meta"><span>' + f.cnt + '회 납품 · 신뢰도 ' + f.conf + '%</span></div></div>' +
+    '<div class="kpi k-green"><div class="lbl">누적 판매금 · Profit</div><div class="val" style="font-size:16px">' + wonShort(a.sales) + '원</div><div class="meta"><span>Profit ' + wonShort(a.profit) + '원 · 이익률 ' + margin.toFixed(1) + '%</span></div></div>' +
+    '<div class="kpi k-amber"><div class="lbl">마지막 납품</div><div class="val" style="font-size:16px">' + f.lastD + '</div><div class="meta"><span>' + f.elapsed + '일 경과 · 택배비 ' + wonShort(a.courier) + '원</span></div></div>' +
+    '</div>';
+  h += '<div class="sec-head"><h3><span class="bar"></span>분석 의견</h3></div>';
+  h += '<div class="grid g2">' + ops.map(function(o){ return '<div class="ins fact"><span class="tag">OPINION</span><p style="margin:6px 0 0">' + o + '</p></div>'; }).join('') + '</div>';
+  h += '<div class="sec-head" style="margin-top:14px"><h3><span class="bar"></span>규격별 구성</h3></div>';
+  var sk = Object.keys(specs).sort(function(x,y){ return specs[y] - specs[x]; });
+  h += '<div class="tbl-wrap"><table><thead><tr><th class="l">규격</th><th>출고량</th><th>비중</th></tr></thead><tbody>';
+  sk.forEach(function(k){
+    h += '<tr><td class="l">' + esc(k) + '</td><td>' + qty(specs[k]) + '</td><td>' + (a.out ? (specs[k]/a.out*100).toFixed(1) : '0') + '%</td></tr>';
+  });
+  h += '</tbody></table></div>';
+  h += '<div class="sec-head" style="margin-top:14px"><h3><span class="bar"></span>월별 출고 추이 (최근 6개월)</h3></div>';
+  h += '<div class="tbl-wrap"><table><thead><tr><th class="l">월</th><th>출고량</th></tr></thead><tbody>';
+  recent.forEach(function(k){ h += '<tr><td class="l">' + k + '</td><td>' + qty(months[k]) + '</td></tr>'; });
+  h += '</tbody></table></div>';
+  if (mn) h += '<div class="tiny" style="margin-top:10px;color:#697488">최근 납품형태 : ' + esc(mn) + ' · 관찰 기간 ' + f.span + '</div>';
+  openModal(f.name + ' — 주문일 예측 리포트', h);
+}
+
+/* 02 거래처 상세 리포트 (검색) */
+function openClientReport(key){
+  var list = clientMetrics();
+  var c = list.filter(function(x){ return (x.id || ('N:' + x.name)) === key; })[0];
+  if (!c) return;
+  var rows = ROWS.filter(function(r){ return r.k !== 'in' && r.d && (r.c || ('N:' + r.cn)) === key; });
+  var a = { out:0, sales:0, profit:0, courier:0, cnt:0 };
+  var specs = {}, dts = {}, items = [];
+  rows.forEach(function(r){
+    a.out += n(r.oq); a.sales += n(r.sl); a.profit += n(r.pf); a.courier += n(r.cb); a.cnt++;
+    if (r.pn) specs[r.pn.replace(/푸로찜\s*/,'')] = (specs[r.pn.replace(/푸로찜\s*/,'')] || 0) + n(r.oq);
+    if (r.dt) dts[r.dt] = (dts[r.dt] || 0) + 1;
+  });
+  var margin = c.sales ? (c.profit / c.sales) * 100 : 0;
+  var fm = forecastModels().filter(function(f){ return f.key === key; })[0];
+  var ops = [];
+  ops.push('선택 기간 판매금 ' + won(c.sales) + '원 · 이익률 ' + margin.toFixed(1) + '%. 전체 평균 대비 ' + (margin >= agg(ROWS).margin ? '높은' : '낮은') + ' 수익성입니다.');
+  ops.push(c.state[0] === '성장' ? '최근 90일 출고가 직전 대비 ' + pct(c.d3) + ' 증가한 성장 거래처입니다. 주력 규격 재고를 우선 확보하세요.'
+        : c.state[0] === '거래감소' ? '최근 90일 출고가 ' + pct(c.d3) + ' 감소했습니다. 주문 패턴 변화 원인을 점검할 시점입니다.'
+        : c.state[0] === '휴면위험' ? '마지막 납품 후 ' + c.gap + '일 경과한 휴면 위험 거래처입니다. 재접촉을 권장합니다.'
+        : '현재 안정적인 거래 흐름을 유지하고 있습니다.');
+  if (fm) ops.push('다음 주문 예상일은 ' + fm.next + ' (주기 약 ' + fm.mean + '일, 신뢰도 ' + fm.conf + '%)입니다.');
+  var sk = Object.keys(specs).sort(function(x,y){ return specs[y] - specs[x]; });
+  ops.push('주력 규격은 ' + (sk[0] || '-') + (sk.length > 1 ? '이며, 복수 규격(' + sk.length + '종)을 함께 사용합니다.' : ' 단일 규격 거래처입니다.'));
+
+  var h = '';
+  h += '<div class="grid g4 mob2" style="margin-bottom:14px">' +
+    '<div class="kpi k-blue"><div class="lbl">판매금</div><div class="val">' + wonShort(c.sales) + '원</div><div class="meta"><span>' + c.cnt + '건</span></div></div>' +
+    '<div class="kpi k-violet"><div class="lbl">출고량</div><div class="val">' + qty(c.out) + '</div><div class="meta"><span>출고/입고 확인은 03 탭</span></div></div>' +
+    '<div class="kpi k-green"><div class="lbl">Profit</div><div class="val">' + wonShort(c.profit) + '원</div><div class="meta"><span>이익률 ' + margin.toFixed(1) + '%</span></div></div>' +
+    '<div class="kpi k-amber"><div class="lbl">마지막 납품</div><div class="val" style="font-size:16px">' + (c.lastD || '-') + '</div><div class="meta"><span>택배비 ' + wonShort(c.courier) + '원</span></div></div>' +
+    '</div>';
+  h += '<div class="sec-head"><h3><span class="bar"></span>분석 의견</h3></div>';
+  h += '<div class="grid g2">' + ops.map(function(o){ return '<div class="ins fact"><span class="tag">OPINION</span><p style="margin:6px 0 0">' + o + '</p></div>'; }).join('') + '</div>';
+  h += '<div class="sec-head" style="margin-top:14px"><h3><span class="bar"></span>규격별 구성</h3></div>';
+  h += '<div class="tbl-wrap"><table><thead><tr><th class="l">규격</th><th>출고량</th><th>비중</th></tr></thead><tbody>';
+  sk.forEach(function(k){ h += '<tr><td class="l">' + esc(k) + '</td><td>' + qty(specs[k]) + '</td><td>' + (a.out ? (specs[k]/a.out*100).toFixed(1) : '0') + '%</td></tr>'; });
+  h += '</tbody></table></div>';
+  var dtk = Object.keys(dts);
+  if (dtk.length) h += '<div class="tiny" style="margin-top:10px;color:#697488">납품형태 : ' + dtk.map(function(k){ return esc(k) + ' ' + dts[k] + '건'; }).join(' · ') + '</div>';
+  h += '<div class="sec-head" style="margin-top:14px"><h3><span class="bar"></span>월별 추이</h3></div>';
+  h += '<div class="chart-box h240"><canvas id="mCliTrend"></canvas></div>';
+  openModal(c.name + ' — 거래처 상세 리포트', h);
+  var mm = monthlyMap(rows);
+  var keys = monthsIn(RANGE.from, RANGE.to).slice(-12);
+  mk('mCliTrend', {
+    type:'bar',
+    data:{ labels:keys.map(function(k){ return k.slice(2); }), datasets:[{ label:'출고량', data:keys.map(function(k){ return mm[k]?mm[k].out:0; }), backgroundColor:'rgba(36,87,214,.8)', borderRadius:4 }] },
+    options:{ responsive:true, maintainAspectRatio:false, plugins:{ legend:{ display:false } }, scales:{ x:axisX({}), y:axisY() } }
+  });
+}
+
+/* 02 거래처 검색 */
+function renderCliSearch(){
+  var q = (document.getElementById('cliSearchQ') || {}).value;
+  if (!q || !q.trim()) { openModal('거래처 검색', '<div class="empty" style="padding:26px;text-align:center;color:#697488">거래처명을 입력하세요.</div>'); return; }
+  var list = clientMetrics().filter(function(c){ return c.name.indexOf(q.trim()) >= 0; })
+                             .sort(function(a,b){ return b.sales - a.sales; });
+  if (!list.length) { openModal('거래처 검색', '<div class="empty" style="padding:26px;text-align:center;color:#697488">"' + esc(q) + '" 검색 결과가 없습니다.</div>'); return; }
+  if (list.length === 1) return openClientReport(list[0].id || ('N:' + list[0].name));
+  var h = '<div class="tiny" style="color:#697488;margin-bottom:10px">' + list.length + '곳이 일치했습니다. 거래처를 선택하면 상세 리포트가 열립니다.</div>';
+  h += list.map(function(c, i){
+    return '<div data-clireport="' + esc(c.id || ('N:' + c.name)) + '" style="display:flex;justify-content:space-between;gap:10px;padding:11px 6px;border-bottom:1px solid #f2f5fa;cursor:pointer" onmouseover="this.style.background=\'#f6f8fc\'" onmouseout="this.style.background=\'none\'">' +
+      '<span style="font-weight:800">' + (i+1) + '. ' + esc(c.name) + '</span>' +
+      '<span class="tiny" style="white-space:nowrap">판매금 ' + wonShort(c.sales) + '원 · 출고 ' + qty(c.out) + '개 · ' + c.state[0] + '</span></div>';
+  }).join('');
+  openModal('거래처 검색 결과', h);
+}
+
+/* 03 규격별 거래처 TOP */
+function renderSpecPref(){
+  var pr = byProduct(ROWS).filter(function(p){ return p.out > 0; }).sort(function(a,b){ return (a.sn||999)-(b.sn||999); });
+  var chips = document.getElementById('specChips');
+  if (chips) chips.innerHTML = pr.map(function(p){
+    return '<button class="preset' + (PRSPEC === p.id ? ' active' : '') + '" data-spec="' + esc(p.id) + '">' + esc(p.name.replace(/푸로찜\s*/,'')) + '</button>';
+  }).join('') || '<span class="tiny">출고 데이터가 있는 규격이 없습니다.</span>';
+  var sel = pr.filter(function(p){ return p.id === PRSPEC; })[0] || pr[0];
+  if (!sel) return;
+  var map2 = {};
+  ROWS.forEach(function(r){
+    if (r.k === 'in' || !r.d) return;
+    if (!((r.p === sel.id) || (r.pn === sel.name && !r.p))) return;
+    var k = r.c || ('N:' + r.cn);
+    if (!map2[k]) map2[k] = { id:r.c, name:r.cn || '(거래처 미지정)', out:0, sales:0, profit:0, cnt:0, specs:{} };
+    var m = map2[k];
+    m.out += n(r.oq); m.sales += n(r.sl); m.profit += n(r.pf); m.cnt++;
+    if (r.pn) m.specs[r.pn.replace(/푸로찜\s*/,'')] = 1;
+  });
+  var top2 = Object.keys(map2).map(function(k){
+    var m = map2[k];
+    m.margin = m.sales ? (m.profit / m.sales) * 100 : 0;
+    m.specks = Object.keys(m.specs).sort(function(a,b){ return (parseInt(a)||99) - (parseInt(b)||99); });
+    m.main = m.specks[0] || '-';
+    return m;
+  }).sort(function(a,b){ return b.out - a.out; }).slice(0,12);
+  var sb = document.getElementById('specPrefBody');
+  if (sb) sb.innerHTML = top2.length ? top2.map(function(m,i){
+    return '<tr><td class="l"><span class="rank' + (i<3?' top':'') + '">' + (i+1) + '</span><span class="name-cell">' + esc(m.name) + '</span></td>' +
+      '<td>' + qty(m.out) + '</td><td>' + won(m.sales) + '</td>' +
+      '<td class="' + (m.profit>=0?'pos':'neg') + '">' + won(m.profit) + '</td><td>' + m.margin.toFixed(1) + '%</td><td>' + m.cnt + '</td>' +
+      '<td class="l tiny">' + esc(m.specks.join(' · ')) + (m.specks.length > 1 ? ' <span class="pill p-new">복수</span>' : '') + '</td>' +
+      '<td class="l tiny">' + esc(m.main) + '</td></tr>';
+  }).join('') : '<tr><td colspan="8" class="empty">선택 규격의 출고 데이터가 없습니다.</td></tr>';
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   07. 현대바이오랜드 입고 분석
+   - 입출고 DB의 "입고" 기록 중 거래처가 현대바이오랜드(제품 공급처)인 것은 아니므로,
+     본사(제품 DB) 입고 흐름 = 입고 기록 전체를 본사 입고로 해석
+   ═══════════════════════════════════════════════════════════════════════════ */
+function hblInRows(){ return DB.rows.filter(function(r){ return r.k === 'in' && r.d; }); }
+function viewHbl(){
+  var inr = hblInRows();
+  var mm = monthlyMap(inr);
+  var keys = monthsIn(DB.meta.range.min, DB.meta.range.max);
+  var tot = { qty:0, amt:0, cnt:0 };
+  inr.forEach(function(r){ tot.qty += n(r.iq); tot.amt += n(r.ia); tot.cnt++; });
+
+  var h = '';
+  h += '<div class="banner"><b>현대바이오랜드 입고 분석</b> · 입출고 DB의 <b>입고 기록(입고량·입고액)</b>을 본사 유입 흐름으로 분석합니다. ' +
+       '납품일자 기준이며, 데이터가 쌓일수록 전년/분기/반기 비교와 주기 예측이 정교해집니다.</div>';
+
+  h += '<div class="grid g4 mob2" style="margin-top:12px">' +
+    kpi('총 입고량', qty(tot.qty) + '<small>개</small>', null, '전체 기간 누적', 'k-amber') +
+    kpi('총 입고액', wonShort(tot.amt) + '<small>원</small>', null, '입고 ' + tot.cnt.toLocaleString() + '건', 'k-blue') +
+    kpi('입고 기록 월평균', qty(tot.qty / Math.max(1, keys.length)) + '<small>개</small>', null, keys.length + '개월 평균', 'k-violet') +
+    kpi('분석 대상 기록', inr.length.toLocaleString() + '<small>건</small>', null, '입고 판정 행', 'k-green') +
+    '</div>';
+
+  /* ① 월별 입고 */
+  h += '<div class="sec-head"><h3><span class="bar"></span>① 월별 입고 DATA (입고액 포함)</h3><span class="hint">입고량 · 입고액 · 출고 대비</span></div>';
+  h += '<div class="card pad0"><div class="tbl-wrap"><table><thead><tr><th class="l">월</th><th>입고량</th><th>입고액</th><th>기록 건수</th><th>당월 출고량</th><th>출고-입고</th></tr></thead><tbody>';
+  var outM = monthlyMap(ROWS);
+  keys.forEach(function(k){
+    if (!mm[k]) return;
+    var om = outM[k] ? outM[k].out : 0;
+    h += '<tr><td class="l"><span class="name-cell">' + k + '</span></td><td>' + qty(mm[k].inb) + '</td><td>' + won(mm[k].inAmt) + '</td><td>' + mm[k].cnt + '</td><td>' + qty(om) + '</td>' +
+      '<td class="' + (om - mm[k].inb >= 0 ? 'neg' : 'pos') + '">' + (om - mm[k].inb >= 0 ? '+' : '') + qty(om - mm[k].inb) + '</td></tr>';
+  });
+  h += '</tbody></table></div></div>';
+  h += '<div class="chart-card" style="margin-top:12px"><div class="ch-top"><b>월별 입고량 · 입고액 추이</b></div><div class="chart-box h300"><canvas id="cHblMonth"></canvas></div></div>';
+
+  /* ② 납품 주기 · 예상 입고일 */
+  var ds = inr.map(function(r){ return r.d; }).filter(function(d, i, arr){ return arr.indexOf(d) === i; }).sort();
+  var iv = [], cyc = null;
+  for (var i2=1;i2<ds.length;i2++) iv.push(dayDiff(ds[i2-1], ds[i2]));
+  if (iv.length) {
+    var mean = iv.reduce(function(a,b){ return a+b; }, 0) / iv.length;
+    var srt = iv.slice().sort(function(a,b){ return a-b; });
+    var med = srt.length % 2 ? srt[(srt.length-1)/2] : (srt[srt.length/2-1] + srt[srt.length/2]) / 2;
+    var rec = iv.slice(-3), recM = rec.reduce(function(a,b){ return a+b; }, 0) / rec.length;
+    var base = iv.length >= 5 ? (med * 0.6 + recM * 0.4) : med;
+    cyc = { mean:Math.round(mean*10)/10, med:Math.round(med*10)/10, rec:Math.round(recM*10)/10,
+            pred:Math.max(1, Math.round(base)), lastD:ds[ds.length-1], next:addDays(ds[ds.length-1], Math.max(1, Math.round(base))),
+            cv: mean ? Math.round(Math.sqrt(iv.reduce(function(a,b){ return a+Math.pow(b-mean,2); },0)/iv.length)/mean*100)/100 : 1 };
+  }
+  h += '<div class="sec-head"><h3><span class="bar"></span>② 납품(입고) 주기 분석 · 예상 입고일</h3><span class="hint">납품일자 기준 간격 분포</span></div>';
+  if (cyc) {
+    var dday2 = dayDiff(DB.meta.today || DB.meta.range.max, cyc.next);
+    h += '<div class="grid g4 mob2">' +
+      kpi('평균 입고 주기', cyc.mean + '<small>일</small>', null, '중위 ' + cyc.med + '일 · 최근 ' + cyc.rec + '일', 'k-amber') +
+      kpi('예상 다음 입고일', cyc.next, null, '마지막 입고 ' + cyc.lastD, 'k-blue') +
+      kpi('D-day', (dday2 >= 0 ? 'D-' + dday2 : '+' + (-dday2) + '일 경과'), null, '주기 변동계수 ' + cyc.cv, dday2 <= 7 ? 'k-red' : 'k-green') +
+      kpi('관찰 간격', iv.length + '<small>회</small>', null, iv.length >= 5 ? '가중 예측 적용' : '중위값 예측', 'k-violet') +
+      '</div>';
+  } else {
+    h += '<div class="errbox">입고 기록이 2건 미만이라 주기 계산이 불가합니다. 입고 데이터가 쌓이면 자동으로 예측이 표시됩니다.</div>';
+  }
+
+  /* ③ 전년/분기/반기 비교 */
+  var today = DB.meta.today || DB.meta.range.max;
+  var y = today.slice(0,4), m = Number(today.slice(5,7));
+  var thisM = y + '-' + ('0'+m).slice(-2);
+  var lastYM = m === 1 ? (Number(y)-1) + '-12' : y + '-' + ('0'+(m-1)).slice(-2);
+  var LYy = String(Number(y)-1);
+  var q = Math.ceil(m/3);
+  var qs = y + '-' + ('0'+((q-1)*3+1)).slice(-2), qe = monthEnd(y + '-' + ('0'+(q*3)).slice(-2));
+  var pq = q === 1 ? 4 : q-1, py3 = q === 1 ? Number(y)-1 : Number(y);
+  var pqs = py3 + '-' + ('0'+((pq-1)*3+1)).slice(-2), pqe = monthEnd(py3 + '-' + ('0'+(pq*3)).slice(-2));
+  var hy1s = m <= 6 ? y+'-01-01' : y+'-07-01', hy1e = m <= 6 ? y+'-06-30' : y+'-12-31';
+  var hy0s = m <= 6 ? y+'-01-01' : y+'-07-01';
+  var inWin = function(a,b){ return inr.filter(function(r){ return r.d >= a && r.d <= b; }); };
+  var sumW = function(a,b){ var s={qty:0,amt:0}; inWin(a,b).forEach(function(r){ s.qty+=n(r.iq); s.amt+=n(r.ia); }); return s; };
+  var curYTD = sumW(y+'-01-01', today), prevYTD = sumW(LYy+'-01-01', LYy+'-'+today.slice(5,10));
+  var cmpRows = [
+    ['전월 대비', sumW(lastYM+'-01', monthEnd(lastYM)), sumW(thisM+'-01', today)],
+    ['전년 동월 대비', sumW(LYy+'-'+thisM.slice(5)+'-01', LYy+'-'+thisM.slice(5)+'-31'), sumW(thisM+'-01', today)],
+    ['직전 분기 대비', sumW(pqs, pqe), sumW(qs, qe)],
+    ['직전 반기 대비', sumW(m <= 6 ? (Number(y)-1)+'-07-01' : y+'-01-01', m <= 6 ? (Number(y)-1)+'-12-31' : y+'-06-30'), sumW(hy1s, hy1e)],
+    ['전년 누적(연초~현재) 대비', prevYTD, curYTD]
+  ];
+  h += '<div class="sec-head"><h3><span class="bar"></span>③ 전년 · 분기 · 반기 대비 입고 분석</h3><span class="hint">데이터가 축적될수록 비교 구간이 자동으로 채워집니다</span></div>';
+  h += '<div class="card pad0"><div class="tbl-wrap"><table><thead><tr><th class="l">비교 구간</th><th>과거 입고량</th><th>과거 입고액</th><th>현재 입고량</th><th>현재 입고액</th><th>량 변화</th><th>액 변화</th></tr></thead><tbody>';
+  cmpRows.forEach(function(cr){
+    var dq = cr[1].qty ? ((cr[2].qty - cr[1].qty) / cr[1].qty * 100) : null;
+    var da = cr[1].amt ? ((cr[2].amt - cr[1].amt) / cr[1].amt * 100) : null;
+    h += '<tr><td class="l"><span class="name-cell">' + cr[0] + '</span></td>' +
+      '<td>' + qty(cr[1].qty) + '</td><td>' + wonShort(cr[1].amt) + '</td><td>' + qty(cr[2].qty) + '</td><td>' + wonShort(cr[2].amt) + '</td>' +
+      '<td class="' + (dq===null?'':(dq>=0?'pos':'neg')) + '">' + (dq===null?'-':pct(dq)) + '</td>' +
+      '<td class="' + (da===null?'':(da>=0?'pos':'neg')) + '">' + (da===null?'-':pct(da)) + '</td></tr>';
+  });
+  h += '</tbody></table></div></div>';
+  h += '<div class="banner" style="margin-top:14px"><b>읽는 법</b> · 출고-입고가 +면 당월 출고가 입고보다 많아 재고를 소진하는 흐름, −면 재고가 쌓이는 흐름입니다. 예상 입고일 D-7 구간에서는 다음 발주 계획을 미리 세우는 것이 안전합니다.</div>';
+  return h;
+}
+function afterHbl(){
+  var inr = hblInRows();
+  var mm = monthlyMap(inr);
+  var outM = monthlyMap(ROWS);
+  var keys = monthsIn(DB.meta.range.min, DB.meta.range.max).slice(-18);
+  mk('cHblMonth', {
+    data:{ labels:keys.map(function(k){ return k.slice(2); }), datasets:[
+      { type:'bar', label:'입고량', data:keys.map(function(k){ return mm[k]?mm[k].inb:0; }), backgroundColor:'rgba(183,121,31,.8)', borderRadius:4, yAxisID:'y' },
+      { type:'line', label:'입고액', data:keys.map(function(k){ return mm[k]?mm[k].inAmt:0; }), borderColor:'#2457d6', tension:.3, pointRadius:2.5, borderWidth:2, yAxisID:'y1', fill:false },
+      { type:'line', label:'출고량', data:keys.map(function(k){ return outM[k]?outM[k].out:0; }), borderColor:'#0f7a4b', borderDash:[5,3], tension:.3, pointRadius:2, borderWidth:2, yAxisID:'y', fill:false }
+    ]},
+    options:{ responsive:true, maintainAspectRatio:false, interaction:{ mode:'index', intersect:false },
+      plugins:{ legend:LEG, tooltip:{ callbacks:{ label:function(c){ return c.dataset.label+' : '+(c.dataset.yAxisID==='y1'?won(c.parsed.y)+'원':qty(c.parsed.y)+'개'); } } } },
+      scales:{ x:axisX({max:16}), y:axisY(), y1:Object.assign(axisY(),{ position:'right', grid:{display:false} }) } }
+  });
+}
+
+/* 09 데이터 품질 · 주소 3종 차트 */
+function afterQuality(){
+  var prods = DB.products.slice(0, 24);
+  var counts = prods.map(function(p){ return (p.road?1:0)+(p.jibun?1:0)+(p.hometax?1:0); });
+  mk('cQAddr', {
+    type:'bar',
+    data:{ labels:prods.map(function(p){ return p.n.replace(/푸로찜\s*/,'').length>8 ? p.n.replace(/푸로찜\s*/,'').slice(0,8)+'…' : p.n.replace(/푸로찜\s*/,''); }),
+      datasets:[{ label:'충족 주소 수', data:counts,
+        backgroundColor:counts.map(function(c){ return c===3 ? 'rgba(15,122,75,.8)' : (c===0 ? 'rgba(209,59,59,.8)' : 'rgba(183,121,31,.8)'); }), borderRadius:5, barThickness:14 }] },
+    options:{ indexAxis:'y', responsive:true, maintainAspectRatio:false,
+      plugins:{ legend:{ display:false }, tooltip:{ callbacks:{ label:function(c){ return c.parsed.x + '/3 충족'; } } } },
+      scales:{ x:{ beginAtZero:true, max:3, ticks:{ stepSize:1 } }, y:axisX({}) } }
+  });
+}
+
+/* 09 점검 항목 클릭 리스트 */
+function openQualityList(kind){
+  var rows = [], title = '';
+  if (kind === 'noDate') { rows = DB.rows.filter(function(r){ return !r.d; }); title = '납품일자 없는 기록'; }
+  else if (kind === 'noKind') { rows = DB.rows.filter(function(r){ return !r.k; }); title = '출고/입고 판정 불가 기록'; }
+  else if (kind === 'noClient') { rows = DB.rows.filter(function(r){ return !r.c && !r.cn; }); title = '거래처 관계형 없는 기록'; }
+  else if (kind === 'noProduct') { rows = DB.rows.filter(function(r){ return !r.p && !r.pn; }); title = '제품 관계형 없는 기록'; }
+  else if (kind === 'negProfit') { rows = DB.rows.filter(function(r){ return r.k === 'out' && n(r.sl) > 0 && n(r.pf) < 0; }); title = '판매금 있는데 Profit 음수인 기록'; }
+  else if (kind === 'noSpec') { rows = DB.rows.filter(function(r){ return !r.sn && !r.pn; }); title = '규격(구분) 누락 기록'; }
+  var h = '<div class="tiny" style="color:#697488;margin-bottom:10px">총 ' + rows.length.toLocaleString() + '건 · 최대 200건 표시</div>';
+  h += '<div class="tbl-wrap"><table><thead><tr><th class="l">입출고(제목)</th><th class="l">거래처</th><th class="l">제품</th><th>출고량</th><th>판매금</th></tr></thead><tbody>';
+  rows.slice(0,200).forEach(function(r){
+    h += '<tr><td class="l tiny">' + esc(r.t || '-') + '</td><td class="l tiny">' + esc(r.cn || '-') + '</td><td class="l tiny">' + esc(r.pn || '-') + '</td><td>' + qty(r.oq) + '</td><td>' + won(r.sl) + '</td></tr>';
+  });
+  openModal(title, h + '</tbody></table></div>');
+}
+
+/* 사용자 매뉴얼 */
+function openManual(){
+  var h = '';
+  h += '<div class="sec-head"><h3><span class="bar"></span>1. 웹앱 개요</h3></div>';
+  h += '<p>푸로찜 총판 경영 분석 센터 v1.0 · Notion 3개 DB(입출고 / 거래처 / 제품)를 <b>읽기 전용</b>으로 수집해 분석합니다. 날짜 기본 기준은 <b>납품일자</b>(입고 행은 입고일자 우선). 상단 ↻ 새로고침으로 엔진 캐시(10분)를 무시하고 즉시 재수집합니다.</p>';
+  h += '<div class="sec-head"><h3><span class="bar"></span>2. 탭별 사용법</h3></div>';
+  h += '<div class="tbl-wrap"><table><thead><tr><th class="l">탭</th><th class="l">설명</th></tr></thead><tbody>' +
+    '<tr><td class="l">01 경영 종합 대시보드</td><td class="l tiny">선택 기간 매출·출고·Profit·거래처 종합. 상단 기간 프리셋(올해/최근 3·6·12개월 등) 활용</td></tr>' +
+    '<tr><td class="l">02 거래처 분석</td><td class="l tiny">거래처 검색(상세 리포트) · KPI 4개 카드 클릭 시 해당 목록 · 납품형태 다중 선택 분석</td></tr>' +
+    '<tr><td class="l">03 제품·규격 분석</td><td class="l tiny">12/15/20KG 전체 포함 · 규격별 거래처 TOP 12(품목 칩 선택)</td></tr>' +
+    '<tr><td class="l">04 월별·계절별</td><td class="l tiny">연도별 월 비교 · 계절 수요</td></tr>' +
+    '<tr><td class="l">05 명절·특수시기</td><td class="l tiny">설/추석 D-30~D+30 정렬 · 구간 카드 클릭 시 해당 구간 거래처 리스트</td></tr>' +
+    '<tr><td class="l">06 기간 비교</td><td class="l tiny">두 기간 자유 비교</td></tr>' +
+    '<tr><td class="l">07 현대바이오랜드 입고</td><td class="l tiny">월별 입고(입고액) · 입고 주기·예상 입고일 · 전년/분기/반기 비교</td></tr>' +
+    '<tr><td class="l">08 경영 인사이트</td><td class="l tiny">FACT(계산된 사실) + OPINION(해석) 카드</td></tr>' +
+    '<tr><td class="l">09 데이터 품질</td><td class="l tiny">규격·주소 3종 누락 카드/차트 · 점검 항목 클릭 시 대상 목록</td></tr>' +
+    '<tr><td class="l">10 주문일 예측</td><td class="l tiny">거래처별 주기 기반 예상 주문일 · 거래처명/월/주차 검색 · 캘린더 바 클릭 시 당일 예상 거래처</td></tr>' +
+    '</tbody></table></div>';
+  h += '<div class="sec-head"><h3><span class="bar"></span>3. Notion DB 속성 매핑 가이드</h3></div>';
+  h += '<div class="tbl-wrap"><table><thead><tr><th class="l">웹앱 필드</th><th class="l">Notion DB · 속성</th></tr></thead><tbody>' +
+    '<tr><td class="l tiny">거래처명 / 제품명</td><td class="l tiny">입출고 DB · 거래처(관계형→거래처 DB) / 제품명(관계형→제품 DB)</td></tr>' +
+    '<tr><td class="l tiny">구분(규격) 12/15/20KG</td><td class="l tiny">입출고 DB · 구분(규격)(선택)</td></tr>' +
+    '<tr><td class="l tiny">납품일자 / 주문일자 / 입금일자 / 입고일자</td><td class="l tiny">입출고 DB · 각 날짜 속성 (입고 행은 입고일자 우선)</td></tr>' +
+    '<tr><td class="l tiny">출고량 / 입고량 / 판매금 / 입고액 / Profit</td><td class="l tiny">입출고 DB · 수식/숫자 속성</td></tr>' +
+    '<tr><td class="l tiny">택배비 / 납품형태 / 제2배송지</td><td class="l tiny">입출고 DB · 택배비(수식) / 납품형태(선택) / 제2배송지(선택)</td></tr>' +
+    '<tr><td class="l tiny">주기 예측 · 마지막 납품</td><td class="l tiny">입출고 DB 납품일자 이력 + 거래처 DB 롤업(납품일 List / 마지막 납품일)</td></tr>' +
+    '<tr><td class="l tiny">재고 현황</td><td class="l tiny">제품 DB · 실제재고(창고) / 재고량 / 마지막 입고일(롤업)</td></tr>' +
+    '<tr><td class="l tiny">주소 3종 점검</td><td class="l tiny">제품 DB · 도로명주소 / 지번주소 / 홈택스주소(텍스트)</td></tr>' +
+    '</tbody></table></div>';
+  h += '<div class="sec-head"><h3><span class="bar"></span>4. 데이터가 쌓일수록 좋아지는 기능</h3></div>';
+  h += '<p>① 10 탭 주문일 예측 : 납품 기록이 늘수록 주기 분포가 정교해지고 신뢰도 상승 (5회 이상부터 가중 예측)<br>' +
+       '② 07 탭 입고 예측 : 입고 기록 축적 시 예상 입고일 자동 산출<br>' +
+       '③ 07 탭 전년/분기/반기 비교 : 과거 구간 데이터가 생기는 대로 자동 채움<br>' +
+       '④ 05 탭 명절 비교 : 연도별 명절 데이터가 2개 이상이면 전년 대비 활성화</p>';
+  h += '<div class="sec-head"><h3><span class="bar"></span>5. 문제 해결</h3></div>';
+  h += '<p>· 갱신 안 됨 → ↻ 새로고침 클릭 → GAS 에디터에서 runSetupCheck() 실행<br>' +
+       '· 거래처가 "(거래처 미지정)"으로 묶임 → 입출고 페이지에 거래처 관계형 연결<br>' +
+       '· 예측 대상에서 빠짐 → 해당 거래처 납품 기록 2회 이상 필요</p>';
+  openModal('푸로찜 총판 경영 분석 센터 v1.0 — 사용자 매뉴얼', h);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -1801,6 +2302,11 @@ document.getElementById('btnRefresh').addEventListener('click', function(){
   loadData(true).then(function(){ btn.classList.remove('spinning'); });
 });
 document.getElementById('btnPrint').addEventListener('click', function(){ window.print(); });
+document.getElementById('btnManual').addEventListener('click', openManual);
+document.getElementById('modal').addEventListener('click', function(e){
+  if (e.target.id === 'modal' || e.target.closest('[data-modal-close]')) closeModal();
+});
+document.addEventListener('keydown', function(e){ if (e.key === 'Escape') closeModal(); });
 
 /* 위임형 클릭 처리 (동적으로 그려지는 화면) */
 document.getElementById('view').addEventListener('click', function(e){
@@ -1830,6 +2336,49 @@ document.getElementById('view').addEventListener('click', function(e){
   }
   var fcb = e.target.closest('[data-fc]');
   if (fcb) { FC.filter = fcb.dataset.fc; renderFcChips(); renderFcTable(); return; }
+
+  var fco = e.target.closest('[data-fcopen]');
+  if (fco) { openFcClientReport(fco.dataset.fcopen); return; }
+  var clr = e.target.closest('[data-clireport]');
+  if (clr) { openClientReport(clr.dataset.clireport); return; }
+  var spb = e.target.closest('[data-spec]');
+  if (spb) { PRSPEC = spb.dataset.spec; renderSpecPref(); return; }
+  var ql = e.target.closest('[data-qlist]');
+  if (ql) { openQualityList(ql.dataset.qlist); return; }
+  var hw = e.target.closest('[data-holwin]');
+  if (hw) {
+    if (!HOCACHE) return;
+    var w = HOCACHE[hw.dataset.holwin];
+    if (!w) return;
+    var hd2 = HOCACHE.date;
+    var f2 = addDays(hd2, -60), t2 = addDays(hd2, 30);
+    var map3 = {};
+    DB.rows.forEach(function(r){
+      if (r.k === 'in' || !r.d) return;
+      var off = dayDiff(hd2, r.d);
+      var inWin2 = false;
+      if (hw.dataset.holwin === 'pre30') inWin2 = (off >= -60 && off <= -31);
+      else if (hw.dataset.holwin === 'd30') inWin2 = (off >= -30 && off <= -1);
+      else if (hw.dataset.holwin === 'd14') inWin2 = (off >= -14 && off <= -1);
+      else if (hw.dataset.holwin === 'd7') inWin2 = (off >= -7 && off <= -1);
+      else if (hw.dataset.holwin === 'period') inWin2 = (off >= 0 && off <= 3);
+      else if (hw.dataset.holwin === 'post7') inWin2 = (off >= 1 && off <= 7);
+      else if (hw.dataset.holwin === 'post30') inWin2 = (off >= 1 && off <= 30);
+      if (!inWin2) return;
+      var k3 = r.c || ('N:' + r.cn);
+      if (!map3[k3]) map3[k3] = { id:r.c, name:r.cn || '(거래처 미지정)', out:0, sales:0, profit:0, cnt:0, margin:0, lastD:'' };
+      var m3 = map3[k3];
+      m3.out += n(r.oq); m3.sales += n(r.sl); m3.profit += n(r.pf); m3.cnt++;
+      if (r.d > m3.lastD) m3.lastD = r.d;
+    });
+    var list3 = Object.keys(map3).map(function(k3){ var m3 = map3[k3]; m3.margin = m3.sales ? m3.profit/m3.sales*100 : 0; return m3; })
+                    .sort(function(a,b){ return b.out - a.out; });
+    openModal(HOCACHE.date + ' ' + HOCACHE.type + ' 구간 거래처 리스트', '<div class="tiny" style="color:#697488;margin-bottom:10px">총 ' + list3.length + '곳 · 출고량순</div>' + clientListHTML(list3));
+    return;
+  }
+  var kb = e.target.closest('[data-kpi]');
+  if (kb) { openKpiList(kb.dataset.kpi); return; }
+  if (e.target.id === 'cliSearchGo') { renderCliSearch(); return; }
 
   var cb = e.target.closest('[data-cmp]');
   if (cb) {
@@ -1870,6 +2419,7 @@ if ('serviceWorker' in navigator) {
 /* 시작 */
 loadData(false);
 </script>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 </body>

@@ -793,7 +793,7 @@ function viewClients(){
        '<div class="tiny" style="margin-top:8px;color:#697488">· 이름 일부만 입력해도 일치하는 거래처를 찾습니다 · 상세 분석은 모달로 열립니다</div></div>';
 
   h += '<div class="sec-head"><h3><span class="bar"></span>거래처별 실적 · 성장 · 이탈 신호</h3>' +
-       '<span class="hint">헤더 클릭 = 정렬 · 최근 90일 / 직전 90일 출고량 비교</span></div>';
+       '<span class="hint">헤더 클릭 = 정렬 · <b>거래처명을 누르면 상세 출고 정보 리스트가 열립니다</b> · 최근 90일 / 직전 90일 출고량 비교</span></div>';
   h += '<div class="card pad0"><div class="tbl-wrap"><table id="tblClients"><thead><tr>' +
        '<th class="l sorter" data-k="name">거래처</th>' +
        '<th class="sorter" data-k="out">출고량</th>' +
@@ -866,8 +866,9 @@ function clientRows(){
     return ((x||0) - (y||0)) * dir;
   });
   return list.map(function(c,i){
+    /* [신규 1-1] 거래처명 클릭 → 해당 거래처 상세 출고 정보 리스트 모달 */
     return '<tr><td class="l"><span class="rank' + (i<3?' top':'') + '">' + (i+1) + '</span>' +
-      '<span class="name-cell">' + esc(c.name) + '</span></td>' +
+      '<span class="name-cell" data-cliout="' + esc(c.id || ('N:' + c.name)) + '" style="cursor:pointer;color:var(--blue);text-decoration:underline dotted" title="눌러서 상세 출고 리스트 보기">' + esc(c.name) + '</span></td>' +
       '<td>' + qty(c.out) + '</td><td>' + won(c.sales) + '</td>' +
       '<td class="' + (c.profit>=0?'pos':'neg') + '">' + won(c.profit) + '</td>' +
       '<td>' + c.margin.toFixed(1) + '%</td><td>' + c.cnt + '</td>' +
@@ -1827,17 +1828,36 @@ function afterForecast(){
     data:{ labels:days.map(function(d){ return d.slice(5); }),
       datasets:[{ label:'예상 주문 거래처', data:cnts, backgroundColor:'rgba(107,70,193,.72)', borderRadius:4 }] },
     options:{ responsive:true, maintainAspectRatio:false,
+      interaction:{ mode:'nearest', intersect:false },
       plugins:{ legend:{ display:false }, tooltip:{ callbacks:{
         label:function(c){ return c.parsed.y + '곳 예상 · 클릭하면 목록이 열립니다'; } } } },
       scales:{ x:axisX({max:22}), y:axisY({compact:false}) },
-      onHover:function(ev, els){ ev.native.target.style.cursor = (els && els.length) ? 'pointer' : 'default'; } },
-    onClick:function(evt, els){
-      /* [수정 3-2] 클릭한 막대(일자)에 해당하는 예상 거래처 리스트를 실제로 연다 */
-      var idx = -1;
-      try { var e2 = Chart.getElementsAtEventForMode(evt, 'nearest', { intersect:true }, true); if (e2 && e2.length) idx = e2[0].index; } catch(e3){}
-      if (idx < 0 && els && els.length) idx = els[0].index;
-      if (idx < 0) return;
-      openFcDayModal(days[idx]);
+      onHover:function(ev, els){ ev.native.target.style.cursor = (els && els.length) ? 'pointer' : 'default'; },
+      onClick:function(evt, els){
+        /* [재수정 2] options.onClick 으로 이동 — Chart.js 는 options 안의 onClick 만 읽는다.
+           1차 : 차트가 준 요소 배열 → 2차 : nearest(intersect:false) 좌표 탐색
+           → 3차 : 클릭 X좌표를 45일 구간 비율로 환산한 최후 폴백 */
+        var idx = -1;
+        if (els && els.length) idx = els[0].index;
+        if (idx < 0) {
+          try {
+            var pts = evt.chart.getElementsAtEventForMode(evt, 'nearest', { intersect:false }, true);
+            if (pts && pts.length) idx = pts[0].index;
+          } catch(e3){}
+        }
+        if (idx < 0) {
+          try {
+            var px = (evt.native && evt.native.offsetX != null) ? evt.native.offsetX : evt.x;
+            var area = evt.chart.chartArea;
+            if (px != null && area && area.width) {
+              var rel = (px - area.left) / area.width;
+              if (rel >= 0 && rel <= 1) idx = Math.max(0, Math.min(44, Math.floor(rel * 45)));
+            }
+          } catch(e4){}
+        }
+        if (idx < 0) return;
+        openFcDayModal(days[idx]);
+      }
     }
   });
 }
@@ -1917,8 +1937,55 @@ function openFcModal(title, sub, list){
 }
 function openFcDayModal(day){
   var list = FCDAY[day] || [];
-  if (!list.length) return;
+  if (!list.length) { openModal(day + ' 예상 주문 거래처', '<div class="empty" style="padding:26px;text-align:center;color:#697488">이 날짜에 예상 주문이 도래하는 거래처가 없습니다.</div>'); return; }
   openFcModal(day + ' 예상 주문 거래처', '이 날짜에 다음 주문이 도래하는 것으로 예상되는 거래처 · 이름을 누르면 상세 예측 리포트가 열립니다', list);
+}
+
+/* [신규 1-1] 02 탭 거래처 상세 출고 정보 리스트 (거래처명 클릭) */
+function openClientOutModal(key){
+  var list = clientMetrics();
+  var c = list.filter(function(x){ return (x.id || ('N:' + x.name)) === key; })[0];
+  if (!c) return;
+  var rows = ROWS.filter(function(r){ return r.k !== 'in' && r.d && (r.c || ('N:' + r.cn)) === key; });
+  rows.sort(function(a,b){ return a.d < b.d ? -1 : (a.d > b.d ? 1 : 0); });
+  var a = { out:0, sales:0, profit:0, courier:0 };
+  var spec = {}, dt2 = {};
+  rows.forEach(function(r){
+    a.out += n(r.oq); a.sales += n(r.sl); a.profit += n(r.pf); a.courier += n(r.cb);
+    var sk3 = r.sp || '(규격 미지정)';
+    if (!spec[sk3]) spec[sk3] = { q:0, s:0, c:0 };
+    spec[sk3].q += n(r.oq); spec[sk3].s += n(r.sl); spec[sk3].c++;
+    if (r.dt) dt2[r.dt] = (dt2[r.dt] || 0) + 1;
+  });
+  var h = '';
+  h += '<div class="grid g4 mob2" style="margin-bottom:14px">' +
+    '<div class="kpi k-blue"><div class="lbl">총 출고량</div><div class="val">' + qty(a.out) + '<small>개</small></div><div class="meta"><span>' + rows.length.toLocaleString() + '건</span></div></div>' +
+    '<div class="kpi k-violet"><div class="lbl">총 판매금</div><div class="val">' + wonShort(a.sales) + '<small>원</small></div><div class="meta"><span>평균 ' + wonShort(a.sales / Math.max(1, rows.length)) + '원/건</span></div></div>' +
+    '<div class="kpi k-green"><div class="lbl">총 Profit</div><div class="val">' + wonShort(a.profit) + '<small>원</small></div><div class="meta"><span>이익률 ' + (a.sales ? (a.profit / a.sales * 100).toFixed(1) : '0') + '%</span></div></div>' +
+    '<div class="kpi k-amber"><div class="lbl">택배비 합계</div><div class="val">' + wonShort(a.courier) + '<small>원</small></div><div class="meta"><span>마지막 납품 ' + (c.lastD || '-') + '</span></div></div>' +
+    '</div>';
+  h += '<div class="sec-head"><h3><span class="bar"></span>상세 출고 정보 리스트</h3><span class="hint">납품일자순 · 맨 아래 Total 합계</span></div>';
+  h += '<div class="tbl-wrap" style="max-height:400px"><table><thead><tr>' +
+    '<th class="l">납품일자</th><th class="l">입출고(제목)</th><th class="l">제품명</th><th class="l">구분(규격)</th><th class="l">납품형태</th>' +
+    '<th>출고량</th><th>판매금</th><th>Profit</th><th>택배비</th><th class="l">상태</th></tr></thead><tbody>';
+  rows.forEach(function(r){
+    h += '<tr><td class="l tiny">' + esc(r.d) + '</td><td class="l tiny">' + esc(r.t || '-') + '</td><td class="l tiny">' + esc(r.pn || '-') +
+      '</td><td class="l tiny">' + esc(r.sp || '-') + '</td><td class="l tiny">' + esc(r.dt || '-') + '</td>' +
+      '<td>' + qty(r.oq) + '</td><td>' + won(r.sl) + '</td>' +
+      '<td class="' + (n(r.pf)>=0?'pos':'neg') + '">' + won(r.pf) + '</td><td>' + won(r.cb) + '</td>' +
+      '<td class="l tiny">' + esc(r.st || '-') + '</td></tr>';
+  });
+  h += '</tbody><tfoot><tr><td class="l" colspan="5">Total (' + rows.length.toLocaleString() + '건)</td><td>' + qty(a.out) + '</td><td>' + won(a.sales) +
+    '</td><td class="' + (a.profit>=0?'pos':'neg') + '">' + won(a.profit) + '</td><td>' + won(a.courier) + '</td><td></td></tr></tfoot></table></div>';
+  h += '<div class="sec-head" style="margin-top:14px"><h3><span class="bar"></span>규격별 소계</h3></div>';
+  h += '<div class="tbl-wrap"><table><thead><tr><th class="l">규격</th><th>출고량</th><th>판매금</th><th>기록</th><th>출고 비중</th></tr></thead><tbody>';
+  Object.keys(spec).sort(function(x,y){ return spec[y].q - spec[x].q; }).forEach(function(k){
+    h += '<tr><td class="l">' + esc(k) + '</td><td>' + qty(spec[k].q) + '</td><td>' + won(spec[k].s) + '</td><td>' + spec[k].c + '</td><td>' + (a.out ? (spec[k].q / a.out * 100).toFixed(1) : '0') + '%</td></tr>';
+  });
+  h += '</tbody><tfoot><tr><td class="l">Total</td><td>' + qty(a.out) + '</td><td>' + won(a.sales) + '</td><td>' + rows.length.toLocaleString() + '</td><td>100%</td></tr></tfoot></table></div>';
+  var dtk2 = Object.keys(dt2);
+  if (dtk2.length) h += '<div class="tiny" style="margin-top:10px;color:#697488">납품형태 : ' + dtk2.map(function(k){ return esc(k) + ' ' + dt2[k] + '건'; }).join(' · ') + '</div>';
+  openModal(c.name + ' — 상세 출고 정보 리스트', h);
 }
 
 /* 거래처 상세 리포트 (예측 탭) */
@@ -2012,6 +2079,21 @@ function openClientReport(key){
   h += '</tbody></table></div>';
   var dtk = Object.keys(dts);
   if (dtk.length) h += '<div class="tiny" style="margin-top:10px;color:#697488">납품형태 : ' + dtk.map(function(k){ return esc(k) + ' ' + dts[k] + '건'; }).join(' · ') + '</div>';
+  /* [신규 1-2] 해당 기간 출고 내역 리스트 — 월별 추이 위에 표시, 맨 아래 Total 합계 */
+  var irows = rows.slice().sort(function(a,b){ return a.d < b.d ? -1 : (a.d > b.d ? 1 : 0); });
+  h += '<div class="sec-head" style="margin-top:14px"><h3><span class="bar"></span>출고 내역</h3><span class="hint">선택 기간 납품일자순 · 맨 아래 Total 합계</span></div>';
+  h += '<div class="tbl-wrap" style="max-height:360px"><table><thead><tr>' +
+    '<th class="l">납품일자</th><th class="l">입출고(제목)</th><th class="l">제품명</th><th class="l">구분(규격)</th><th class="l">납품형태</th>' +
+    '<th>출고량</th><th>판매금</th><th>Profit</th><th>택배비</th><th class="l">상태</th></tr></thead><tbody>';
+  irows.forEach(function(r){
+    h += '<tr><td class="l tiny">' + esc(r.d) + '</td><td class="l tiny">' + esc(r.t || '-') + '</td><td class="l tiny">' + esc(r.pn || '-') +
+      '</td><td class="l tiny">' + esc(r.sp || '-') + '</td><td class="l tiny">' + esc(r.dt || '-') + '</td>' +
+      '<td>' + qty(r.oq) + '</td><td>' + won(r.sl) + '</td>' +
+      '<td class="' + (n(r.pf)>=0?'pos':'neg') + '">' + won(r.pf) + '</td><td>' + won(r.cb) + '</td>' +
+      '<td class="l tiny">' + esc(r.st || '-') + '</td></tr>';
+  });
+  h += '</tbody><tfoot><tr><td class="l" colspan="5">Total (' + irows.length.toLocaleString() + '건)</td><td>' + qty(a.out) + '</td><td>' + won(a.sales) +
+    '</td><td class="' + (a.profit>=0?'pos':'neg') + '">' + won(a.profit) + '</td><td>' + won(a.courier) + '</td><td></td></tr></tfoot></table></div>';
   h += '<div class="sec-head" style="margin-top:14px"><h3><span class="bar"></span>월별 추이</h3></div>';
   h += '<div class="chart-box h240"><canvas id="mCliTrend"></canvas></div>';
   openModal(c.name + ' — 거래처 상세 리포트', h);
@@ -2287,12 +2369,13 @@ function openHblMonthModal(mk2){
       '<td class="l tiny">' + esc(r.st || '-') + '</td><td class="l tiny">' + esc(r.dt || '-') + '</td><td class="l tiny">' + esc(r.d2 || '-') + '</td></tr>';
   });
   h += '</tbody></table></div>';
+  h += '<tfoot><tr><td class="l">Total (' + inr.length.toLocaleString() + '건)</td><td>' + qty(t.qty) + '</td><td>' + won(t.amt) + '</td><td colspan="7"></td></tr></tfoot></table></div>';
   h += '<div class="sec-head" style="margin-top:14px"><h3><span class="bar"></span>규격별 집계</h3></div>';
   h += '<div class="tbl-wrap"><table><thead><tr><th class="l">규격</th><th>입고량</th><th>입고액</th><th>기록</th><th>비중</th></tr></thead><tbody>';
   Object.keys(spec).sort(function(a,b){ return spec[b].q - spec[a].q; }).forEach(function(k){
     h += '<tr><td class="l">' + esc(k) + '</td><td>' + qty(spec[k].q) + '</td><td>' + won(spec[k].a) + '</td><td>' + spec[k].c + '</td><td>' + (t.qty ? (spec[k].q / t.qty * 100).toFixed(1) : '0') + '%</td></tr>';
   });
-  h += '</tbody></table></div>';
+  h += '</tbody><tfoot><tr><td class="l">Total</td><td>' + qty(t.qty) + '</td><td>' + won(t.amt) + '</td><td>' + inr.length.toLocaleString() + '</td><td>100%</td></tr></tfoot></table></div>';
   var d2k = Object.keys(d2s);
   if (d2k.length) h += '<div class="tiny" style="margin-top:10px;color:#697488">제2배송지 분포 : ' + d2k.map(function(k){ return esc(k) + ' ' + d2s[k] + '건'; }).join(' · ') + '</div>';
   openModal(mk2 + ' 상세 입고 리스트', h);
@@ -2420,6 +2503,9 @@ document.getElementById('view').addEventListener('click', function(e){
   if (fco) { openFcClientReport(fco.dataset.fcopen); return; }
   var clr = e.target.closest('[data-clireport]');
   if (clr) { openClientReport(clr.dataset.clireport); return; }
+  /* [신규 1-1] 02 탭 거래처명 클릭 → 상세 출고 정보 리스트 */
+  var clo = e.target.closest('[data-cliout]');
+  if (clo) { openClientOutModal(clo.dataset.cliout); return; }
   var spb = e.target.closest('[data-spec]');
   if (spb) { PRSPEC = spb.dataset.spec; renderSpecPref(); return; }
   var ql = e.target.closest('[data-qlist]');
@@ -2504,6 +2590,7 @@ if ('serviceWorker' in navigator) {
 /* 시작 */
 loadData(false);
 </script>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>

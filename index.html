@@ -299,7 +299,7 @@ details.help div{margin-top:8px;line-height:1.7}
    ═══════════════════════════════════════════════════════════════════════════ */
 
 /* ★★★ 여기에 새로 배포한 BI GAS 웹앱 URL 을 붙여넣으세요 ★★★ */
-var GAS_URL = 'https://script.google.com/macros/s/AKfycbx3hQYN5-f9HmBmFFJmcJNVjdEMukQb_b4guPCGnrhAGrs8LMDUz-MioCu-2CNmGqidhw/exec';
+var GAS_URL = 'https://script.google.com/macros/s/AKfycbwdY-zJRHq3a_xPdBB2KpaOwF1iQAzeFIuuCh2Z6ejH2kJFmvc3Y1fwU8ZT-mt8mDAEKw/exec';
 
 var CFG = {
   palette: ['#2457d6','#0f7a4b','#b7791f','#6b46c1','#d13b3b','#0d9488','#98a6c0','#c2255c','#3b82f6','#65a30d'],
@@ -340,6 +340,7 @@ var FCF = { q:'', month:'', week:'' };    // 예측 검색 상태 (거래처명 
 var PRSPEC = '';                          // 규격별 거래처 TOP 선택 규격
 var FCDAY = {};                           // 캘린더 일자별 예상 거래처 맵
 var HOCACHE = null;                       // 명절 최근 구간 캐시 (카드 클릭 리스트용)
+var HBLD2 = 'all';                        // 07 탭 제2배송지 필터 ('all'=전체(기본) | 'sdm'=서대문 창고 | 'client'=거래처 납품)
 
 /* ── 숫자/문자 유틸 ────────────────────────────────────────────────────── */
 function n(v){ return (typeof v === 'number' && isFinite(v)) ? v : 0; }
@@ -1510,21 +1511,20 @@ function viewQuality(){
     '</div>';
 
   /* 규격 누락 · 주소 3종 누락 요약 */
-  var noSpec = DB.rows.filter(function(r){ return !r.sn && !r.pn; });
+  /* OR 조건 : 구분(규격)·제품명 중 하나라도 비어 있으면 누락으로 카운트 */
+  var noSpec = DB.rows.filter(function(r){ return !r.sn || !r.pn; });
   var totalProd = DB.products.length || 1;
   var noRoad = DB.products.filter(function(p){ return !p.road; });
   var noJibun = DB.products.filter(function(p){ return !p.jibun; });
   var noHt = DB.products.filter(function(p){ return !p.hometax; });
   var noAll3 = DB.products.filter(function(p){ return !p.road && !p.jibun && !p.hometax; });
-  h += '<div class="sec-head"><h3><span class="bar"></span>규격 · 주소 누락 요약</h3><span class="hint">노션 속성값이 비어 있는 항목 점검</span></div>';
+  h += '<div class="sec-head"><h3><span class="bar"></span>규격 · 주소 누락 요약</h3><span class="hint">노션 속성값이 비어 있는 항목 점검 · <b>카드를 누르면 해당 대상 리스트가 열립니다</b></span></div>';
   h += '<div class="grid g4 mob2">' +
-    kpi('규격 누락 기록', noSpec.length + '<small>건</small>', null, '구분(규격)·제품명 모두 없는 입출고 행', noSpec.length ? 'k-red' : 'k-green') +
-    kpi('도로명주소 누락', noRoad.length + '<small>/' + totalProd + '</small>', null, '제품 DB 기준', noRoad.length ? 'k-amber' : 'k-green') +
-    kpi('지번주소 누락', noJibun.length + '<small>/' + totalProd + '</small>', null, '제품 DB 기준', noJibun.length ? 'k-amber' : 'k-green') +
-    kpi('홈택스주소 누락', noHt.length + '<small>/' + totalProd + '</small>', null, '3종 모두 누락 ' + noAll3.length + '개', noHt.length ? 'k-amber' : 'k-green') +
+    kpi('규격 누락 기록', noSpec.length + '<small>건</small>', null, '구분(규격)·제품명 중 하나라도 없는 입출고 행(OR) · 눌러서 목록 보기', noSpec.length ? 'k-red' : 'k-green', 'noSpec') +
+    kpi('도로명주소 누락', noRoad.length + '<small>/' + totalProd + '</small>', null, '제품 DB 기준 · 눌러서 대상 제품 보기', noRoad.length ? 'k-amber' : 'k-green', 'qRoad') +
+    kpi('지번주소 누락', noJibun.length + '<small>/' + totalProd + '</small>', null, '제품 DB 기준 · 눌러서 대상 제품 보기', noJibun.length ? 'k-amber' : 'k-green', 'qJibun') +
+    kpi('홈택스주소 누락', noHt.length + '<small>/' + totalProd + '</small>', null, '3종 모두 누락 ' + noAll3.length + '개 · 눌러서 대상 제품 보기', noHt.length ? 'k-amber' : 'k-green', 'qHometax') +
     '</div>';
-  h += '<div class="chart-card" style="margin-top:12px"><div class="ch-top"><b>제품별 주소 3종 충족 현황</b><span>채워진 주소 개수 (최대 3)</span></div>' +
-       '<div class="chart-box h260"><canvas id="cQAddr"></canvas></div></div>';
 
   h += '<div class="sec-head"><h3><span class="bar"></span>분석 기준</h3></div>';
   h += '<div class="card"><table style="font-size:12.5px"><tbody>' +
@@ -1657,8 +1657,9 @@ function forecastModels(){
   DB.rows.forEach(function(r){
     if (r.k !== 'out' || !r.d) return;
     var k = r.c || ('N:' + r.cn);
-    if (!map[k]) map[k] = { id:r.c, name:r.cn || '(거래처 미지정)', ds:[], seen:{} };
+    if (!map[k]) map[k] = { id:r.c, name:r.cn || '(거래처 미지정)', ds:[], seen:{}, salesSum:0 };
     var m = map[k];
+    m.salesSum += n(r.sl);   // 노션 "판매금" 속성 합계 — '전체(판매금순)' 탭 정렬 기준
     if (!m.seen[r.d]) { m.seen[r.d] = 1; m.ds.push(r.d); }
   });
   var out = [];
@@ -1682,7 +1683,7 @@ function forecastModels(){
     var dday = dayDiff(today, next);
     var consist = Math.max(0, Math.min(1, 1 - cv));
     var conf = Math.round(Math.min(92, 20 + Math.min(iv.length, 12) * 3.5 + consist * 40));
-    out.push({ key:k, id:m.id, name:m.name, cnt:m.ds.length, span:m.ds[0] + ' ~ ' + lastD,
+    out.push({ key:k, id:m.id, name:m.name, salesSum:Math.round(m.salesSum), cnt:m.ds.length, span:m.ds[0] + ' ~ ' + lastD,
       mean:Math.round(mean*10)/10, median:Math.round(median*10)/10, rec:Math.round(recMean*10)/10,
       cv:Math.round(cv*100)/100, pred:pred, lastD:lastD, next:next, dday:dday,
       elapsed:dayDiff(lastD, today), conf:conf });
@@ -1762,7 +1763,8 @@ function renderFcTable(){
   if (q) list = list.filter(function(f){ return f.name.indexOf(q) >= 0; });
   if (FCF.month) list = list.filter(function(f){ return fcMonthAffinity(f, FCF.month) > 0; });
   if (FCF.week) list = list.filter(function(f){ return fcWeekAffinity(f, Number(FCF.week)) > 0; });
-  if (FC.filter === 'all') list = list.slice().sort(function(a,b){ return b.sales - a.sales; });
+  /* [수정 3-1] '전체(판매금순)' : 노션 입출고 DB "판매금" 속성 합계가 큰 거래처부터 표시 */
+  if (FC.filter === 'all') list = list.slice().sort(function(a,b){ return (b.salesSum || 0) - (a.salesSum || 0); });
   body.innerHTML = list.length ? list.map(function(f){
     var st = fcStatus(f);
     var confCls = f.conf >= 70 ? 'pos' : (f.conf >= 50 ? '' : 'neg');
@@ -1827,10 +1829,15 @@ function afterForecast(){
     options:{ responsive:true, maintainAspectRatio:false,
       plugins:{ legend:{ display:false }, tooltip:{ callbacks:{
         label:function(c){ return c.parsed.y + '곳 예상 · 클릭하면 목록이 열립니다'; } } } },
-      scales:{ x:axisX({max:22}), y:axisY({compact:false}) } },
-    onClick:function(ev, els){
-      if (!els || !els.length) return;
-      openFcDayModal(days[els[0].index]);
+      scales:{ x:axisX({max:22}), y:axisY({compact:false}) },
+      onHover:function(ev, els){ ev.native.target.style.cursor = (els && els.length) ? 'pointer' : 'default'; } },
+    onClick:function(evt, els){
+      /* [수정 3-2] 클릭한 막대(일자)에 해당하는 예상 거래처 리스트를 실제로 연다 */
+      var idx = -1;
+      try { var e2 = Chart.getElementsAtEventForMode(evt, 'nearest', { intersect:true }, true); if (e2 && e2.length) idx = e2[0].index; } catch(e3){}
+      if (idx < 0 && els && els.length) idx = els[0].index;
+      if (idx < 0) return;
+      openFcDayModal(days[idx]);
     }
   });
 }
@@ -2075,7 +2082,17 @@ function renderSpecPref(){
    - 입출고 DB의 "입고" 기록 중 거래처가 현대바이오랜드(제품 공급처)인 것은 아니므로,
      본사(제품 DB) 입고 흐름 = 입고 기록 전체를 본사 입고로 해석
    ═══════════════════════════════════════════════════════════════════════════ */
-function hblInRows(){ return DB.rows.filter(function(r){ return r.k === 'in' && r.d; }); }
+function hblInRows(){
+  /* [수정 1-1] 노션 "제2배송지" 속성 기준 필터 : all=전체(기본·기존과 동일) /
+     sdm=서대문 창고 / client=거래처 납품(서대문 창고를 제외한 모든 값) */
+  return DB.rows.filter(function(r){
+    if (r.k !== 'in' || !r.d) return false;
+    var v = String(r.d2 || '').trim();
+    if (HBLD2 === 'sdm') return v === '서대문 창고' || v === '서대문창고';
+    if (HBLD2 === 'client') return v !== '' && v !== '서대문 창고' && v !== '서대문창고';
+    return true;   // 'all' — 전체 (기존 방식 그대로)
+  });
+}
 function viewHbl(){
   var inr = hblInRows();
   var mm = monthlyMap(inr);
@@ -2087,6 +2104,14 @@ function viewHbl(){
   h += '<div class="banner"><b>현대바이오랜드 입고 분석</b> · 입출고 DB의 <b>입고 기록(입고량·입고액)</b>을 본사 유입 흐름으로 분석합니다. ' +
        '납품일자 기준이며, 데이터가 쌓일수록 전년/분기/반기 비교와 주기 예측이 정교해집니다.</div>';
 
+  /* 제2배송지 필터 — 기본 '전체'(현재 방식 그대로) · 서대문 창고 / 거래처 납품 선택 가능 */
+  h += '<div class="card" style="margin-top:12px"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center" id="hblD2Sel">' +
+       '<b style="font-size:12.5px">제2배송지 선택</b>' +
+       '<button class="preset' + (HBLD2 === 'all' ? ' active' : '') + '" data-hbld2="all">전체</button>' +
+       '<button class="preset' + (HBLD2 === 'sdm' ? ' active' : '') + '" data-hbld2="sdm">서대문 창고</button>' +
+       '<button class="preset' + (HBLD2 === 'client' ? ' active' : '') + '" data-hbld2="client">거래처 납품</button></div>' +
+       '<div class="tiny" style="margin-top:7px;color:#697488">· 기본은 <b>전체</b>(기존과 동일) · 노션 "제2배송지" 속성 기준으로 <b>서대문 창고 입고</b>와 <b>거래처 직접 납품</b>을 나눠 봅니다</div></div>';
+
   h += '<div class="grid g4 mob2" style="margin-top:12px">' +
     kpi('총 입고량', qty(tot.qty) + '<small>개</small>', null, '전체 기간 누적', 'k-amber') +
     kpi('총 입고액', wonShort(tot.amt) + '<small>원</small>', null, '입고 ' + tot.cnt.toLocaleString() + '건', 'k-blue') +
@@ -2095,13 +2120,13 @@ function viewHbl(){
     '</div>';
 
   /* ① 월별 입고 */
-  h += '<div class="sec-head"><h3><span class="bar"></span>① 월별 입고 DATA (입고액 포함)</h3><span class="hint">입고량 · 입고액 · 출고 대비</span></div>';
+  h += '<div class="sec-head"><h3><span class="bar"></span>① 월별 입고 DATA (입고액 포함)</h3><span class="hint">입고량 · 입고액 · 출고 대비 · <b>월(행)을 누르면 해당 월 상세 입고 리스트가 열립니다</b></span></div>';
   h += '<div class="card pad0"><div class="tbl-wrap"><table><thead><tr><th class="l">월</th><th>입고량</th><th>입고액</th><th>기록 건수</th><th>당월 출고량</th><th>출고-입고</th></tr></thead><tbody>';
   var outM = monthlyMap(ROWS);
   keys.forEach(function(k){
     if (!mm[k]) return;
     var om = outM[k] ? outM[k].out : 0;
-    h += '<tr><td class="l"><span class="name-cell">' + k + '</span></td><td>' + qty(mm[k].inb) + '</td><td>' + won(mm[k].inAmt) + '</td><td>' + mm[k].cnt + '</td><td>' + qty(om) + '</td>' +
+    h += '<tr data-hblmonth="' + k + '" style="cursor:pointer" title="눌러서 ' + k + ' 상세 입고 리스트 보기"><td class="l"><span class="name-cell" style="color:var(--blue);text-decoration:underline dotted">' + k + '</span></td><td>' + qty(mm[k].inb) + '</td><td>' + won(mm[k].inAmt) + '</td><td>' + mm[k].cnt + '</td><td>' + qty(om) + '</td>' +
       '<td class="' + (om - mm[k].inb >= 0 ? 'neg' : 'pos') + '">' + (om - mm[k].inb >= 0 ? '+' : '') + qty(om - mm[k].inb) + '</td></tr>';
   });
   h += '</tbody></table></div></div>';
@@ -2187,20 +2212,8 @@ function afterHbl(){
   });
 }
 
-/* 09 데이터 품질 · 주소 3종 차트 */
-function afterQuality(){
-  var prods = DB.products.slice(0, 24);
-  var counts = prods.map(function(p){ return (p.road?1:0)+(p.jibun?1:0)+(p.hometax?1:0); });
-  mk('cQAddr', {
-    type:'bar',
-    data:{ labels:prods.map(function(p){ return p.n.replace(/푸로찜\s*/,'').length>8 ? p.n.replace(/푸로찜\s*/,'').slice(0,8)+'…' : p.n.replace(/푸로찜\s*/,''); }),
-      datasets:[{ label:'충족 주소 수', data:counts,
-        backgroundColor:counts.map(function(c){ return c===3 ? 'rgba(15,122,75,.8)' : (c===0 ? 'rgba(209,59,59,.8)' : 'rgba(183,121,31,.8)'); }), borderRadius:5, barThickness:14 }] },
-    options:{ indexAxis:'y', responsive:true, maintainAspectRatio:false,
-      plugins:{ legend:{ display:false }, tooltip:{ callbacks:{ label:function(c){ return c.parsed.x + '/3 충족'; } } } },
-      scales:{ x:{ beginAtZero:true, max:3, ticks:{ stepSize:1 } }, y:axisX({}) } }
-  });
-}
+/* 09 데이터 품질 — "제품별 주소 3종 충족 현황" 차트는 삭제됨 (빈 함수로 유지) */
+function afterQuality(){}
 
 /* 09 점검 항목 클릭 리스트 */
 function openQualityList(kind){
@@ -2210,13 +2223,79 @@ function openQualityList(kind){
   else if (kind === 'noClient') { rows = DB.rows.filter(function(r){ return !r.c && !r.cn; }); title = '거래처 관계형 없는 기록'; }
   else if (kind === 'noProduct') { rows = DB.rows.filter(function(r){ return !r.p && !r.pn; }); title = '제품 관계형 없는 기록'; }
   else if (kind === 'negProfit') { rows = DB.rows.filter(function(r){ return r.k === 'out' && n(r.sl) > 0 && n(r.pf) < 0; }); title = '판매금 있는데 Profit 음수인 기록'; }
-  else if (kind === 'noSpec') { rows = DB.rows.filter(function(r){ return !r.sn && !r.pn; }); title = '규격(구분) 누락 기록'; }
+  else if (kind === 'noSpec') { rows = DB.rows.filter(function(r){ return !r.sn || !r.pn; }); title = '규격(구분) 누락 기록 — 구분(규격)·제품명 중 하나라도 없는 행(OR)'; }
+  else if (kind === 'qRoad') { return openQualityProductList('road', '도로명주소 누락 제품'); }
+  else if (kind === 'qJibun') { return openQualityProductList('jibun', '지번주소 누락 제품'); }
+  else if (kind === 'qHometax') { return openQualityProductList('hometax', '홈택스주소 누락 제품'); }
   var h = '<div class="tiny" style="color:#697488;margin-bottom:10px">총 ' + rows.length.toLocaleString() + '건 · 최대 200건 표시</div>';
   h += '<div class="tbl-wrap"><table><thead><tr><th class="l">입출고(제목)</th><th class="l">거래처</th><th class="l">제품</th><th>출고량</th><th>판매금</th></tr></thead><tbody>';
   rows.slice(0,200).forEach(function(r){
     h += '<tr><td class="l tiny">' + esc(r.t || '-') + '</td><td class="l tiny">' + esc(r.cn || '-') + '</td><td class="l tiny">' + esc(r.pn || '-') + '</td><td>' + qty(r.oq) + '</td><td>' + won(r.sl) + '</td></tr>';
   });
   openModal(title, h + '</tbody></table></div>');
+}
+
+/* 09 주소 누락 대상 제품 리스트 (주소 3종 카드 클릭) */
+function openQualityProductList(field, title){
+  var prods = DB.products.filter(function(p){ return !p[field]; });
+  var label = field === 'road' ? '도로명주소' : (field === 'jibun' ? '지번주소' : '홈택스주소');
+  var h = '<div class="tiny" style="color:#697488;margin-bottom:10px">총 ' + prods.length + '개 제품 · 노션 "' + label + '" 속성이 비어 있는 제품</div>';
+  if (!prods.length) { h += '<div class="empty" style="padding:26px;text-align:center;color:#697488">해당 대상이 없습니다. 모두 채워져 있습니다.</div>'; return openModal(title, h); }
+  h += '<div class="tbl-wrap"><table><thead><tr><th class="l">제품</th><th class="l">도로명주소</th><th class="l">지번주소</th><th class="l">홈택스주소</th><th>실제재고</th><th class="l">Notion</th></tr></thead><tbody>';
+  prods.forEach(function(p){
+    h += '<tr><td class="l"><span class="name-cell">' + esc(p.n) + '</span></td>' +
+      '<td class="l tiny">' + (p.road ? esc(p.road) : '<span class="pill p-risk">누락</span>') + '</td>' +
+      '<td class="l tiny">' + (p.jibun ? esc(p.jibun) : '<span class="pill p-risk">누락</span>') + '</td>' +
+      '<td class="l tiny">' + (p.hometax ? esc(p.hometax) : '<span class="pill p-risk">누락</span>') + '</td>' +
+      '<td>' + (p.stock === null || p.stock === undefined ? '-' : qty(p.stock)) + '</td>' +
+      '<td class="l tiny">' + (p.url ? '<a href="' + esc(p.url) + '" target="_blank">열기</a>' : '-') + '</td></tr>';
+  });
+  openModal(title, h + '</tbody></table></div>');
+}
+
+/* 07 월별 상세 입고 리스트 모달 — [수정 1-2] 월(행) 클릭 시 해당 월 입고 내역 상세 */
+function openHblMonthModal(mk2){
+  var inr = hblInRows().filter(function(r){ return monthKey(r.d) === mk2; });
+  if (!inr.length) return;
+  inr.sort(function(a,b){ return a.d < b.d ? -1 : (a.d > b.d ? 1 : 0); });
+  var t = { qty:0, amt:0 };
+  var spec = {}, cli = {}, d2s = {};
+  inr.forEach(function(r){
+    t.qty += n(r.iq); t.amt += n(r.ia);
+    var sk2 = r.sp || '(규격 미지정)';
+    if (!spec[sk2]) spec[sk2] = { q:0, a:0, c:0 };
+    spec[sk2].q += n(r.iq); spec[sk2].a += n(r.ia); spec[sk2].c++;
+    var ck = r.cn || '(거래처 미지정)';
+    cli[ck] = (cli[ck] || 0) + n(r.iq);
+    if (r.d2) d2s[r.d2] = (d2s[r.d2] || 0) + 1;
+  });
+  var h = '';
+  h += '<div class="grid g4 mob2" style="margin-bottom:14px">' +
+    '<div class="kpi k-amber"><div class="lbl">총 입고량</div><div class="val">' + qty(t.qty) + '<small>개</small></div><div class="meta"><span>' + inr.length.toLocaleString() + '건</span></div></div>' +
+    '<div class="kpi k-blue"><div class="lbl">총 입고액</div><div class="val">' + wonShort(t.amt) + '<small>원</small></div><div class="meta"><span>평균 ' + wonShort(t.amt / Math.max(1, inr.length)) + '원/건</span></div></div>' +
+    '<div class="kpi k-violet"><div class="lbl">거래처 수</div><div class="val">' + Object.keys(cli).length + '<small>곳</small></div><div class="meta"><span>입고 기록 기준</span></div></div>' +
+    '<div class="kpi k-green"><div class="lbl">규격 수</div><div class="val">' + Object.keys(spec).length + '<small>종</small></div><div class="meta"><span>구분(규격) 기준</span></div></div>' +
+    '</div>';
+  h += '<div class="sec-head"><h3><span class="bar"></span>상세 입고 리스트</h3><span class="hint">입고일자순</span></div>';
+  h += '<div class="tbl-wrap" style="max-height:420px"><table><thead><tr>' +
+    '<th class="l">입고일자</th><th class="l">입출고(제목)</th><th class="l">거래처</th><th class="l">제품명</th><th class="l">구분(규격)</th>' +
+    '<th>입고량</th><th>입고액</th><th class="l">상태</th><th class="l">납품형태</th><th class="l">제2배송지</th></tr></thead><tbody>';
+  inr.forEach(function(r){
+    h += '<tr><td class="l tiny">' + esc(r.d) + '</td><td class="l tiny">' + esc(r.t || '-') + '</td><td class="l tiny">' + esc(r.cn || '-') +
+      '</td><td class="l tiny">' + esc(r.pn || '-') + '</td><td class="l tiny">' + esc(r.sp || '-') + '</td>' +
+      '<td>' + qty(r.iq) + '</td><td>' + won(r.ia) + '</td>' +
+      '<td class="l tiny">' + esc(r.st || '-') + '</td><td class="l tiny">' + esc(r.dt || '-') + '</td><td class="l tiny">' + esc(r.d2 || '-') + '</td></tr>';
+  });
+  h += '</tbody></table></div>';
+  h += '<div class="sec-head" style="margin-top:14px"><h3><span class="bar"></span>규격별 집계</h3></div>';
+  h += '<div class="tbl-wrap"><table><thead><tr><th class="l">규격</th><th>입고량</th><th>입고액</th><th>기록</th><th>비중</th></tr></thead><tbody>';
+  Object.keys(spec).sort(function(a,b){ return spec[b].q - spec[a].q; }).forEach(function(k){
+    h += '<tr><td class="l">' + esc(k) + '</td><td>' + qty(spec[k].q) + '</td><td>' + won(spec[k].a) + '</td><td>' + spec[k].c + '</td><td>' + (t.qty ? (spec[k].q / t.qty * 100).toFixed(1) : '0') + '%</td></tr>';
+  });
+  h += '</tbody></table></div>';
+  var d2k = Object.keys(d2s);
+  if (d2k.length) h += '<div class="tiny" style="margin-top:10px;color:#697488">제2배송지 분포 : ' + d2k.map(function(k){ return esc(k) + ' ' + d2s[k] + '건'; }).join(' · ') + '</div>';
+  openModal(mk2 + ' 상세 입고 리스트', h);
 }
 
 /* 사용자 매뉴얼 */
@@ -2378,6 +2457,12 @@ document.getElementById('view').addEventListener('click', function(e){
   }
   var kb = e.target.closest('[data-kpi]');
   if (kb) { openKpiList(kb.dataset.kpi); return; }
+  /* [수정 1-1] 07 탭 제2배송지 필터 선택 */
+  var hb2 = e.target.closest('[data-hbld2]');
+  if (hb2) { HBLD2 = hb2.dataset.hbld2; render(); return; }
+  /* [수정 1-2] 07 탭 월(행) 클릭 → 해당 월 상세 입고 리스트 */
+  var hbm = e.target.closest('[data-hblmonth]');
+  if (hbm) { openHblMonthModal(hbm.dataset.hblmonth); return; }
   if (e.target.id === 'cliSearchGo') { renderCliSearch(); return; }
 
   var cb = e.target.closest('[data-cmp]');
@@ -2419,6 +2504,7 @@ if ('serviceWorker' in navigator) {
 /* 시작 */
 loadData(false);
 </script>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
